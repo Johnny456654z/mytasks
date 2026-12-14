@@ -79,6 +79,40 @@ impl Doc {
         }
     }
 
+    /// Removes a list and its tasks, returning them (with the list's position) so the
+    /// removal can be undone. The last remaining list is never removed.
+    pub fn remove_list(&mut self, id: &str) -> Option<(List, usize, Vec<Task>)> {
+        let pos = self.lists.iter().position(|l| l.id == id)?;
+        if self.lists.len() < 2 {
+            return None;
+        }
+        let list = self.lists.remove(pos);
+        let (gone, kept): (Vec<Task>, Vec<Task>) = std::mem::take(&mut self.tasks).into_iter().partition(|t| t.list == id);
+        self.tasks = kept;
+        self.ui.current = self.lists[pos.min(self.lists.len() - 1)].id.clone();
+        Some((list, pos, gone))
+    }
+
+    /// Puts back what `remove_list` returned and shows that list. Ids that were reused in
+    /// the meantime are replaced, so nothing existing is overwritten.
+    pub fn restore_list(&mut self, mut list: List, pos: usize, tasks: Vec<Task>) {
+        let old_id = list.id.clone();
+        if self.lists.iter().any(|l| l.id == list.id) {
+            list.id = self.next_list_id();
+        }
+        for mut t in tasks {
+            if self.tasks.iter().any(|x| x.id == t.id) {
+                t.id = self.next_task_id();
+            }
+            if t.list == old_id {
+                t.list = list.id.clone();
+            }
+            self.tasks.push(t);
+        }
+        self.ui.current = list.id.clone();
+        self.lists.insert(pos.min(self.lists.len()), list);
+    }
+
     pub fn next_task_id(&self) -> u64 {
         self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1
     }
@@ -239,5 +273,57 @@ mod tests {
         assert!(store.load().unwrap().tasks.is_empty());
         assert_eq!(std::fs::read_to_string(dir.join("tasks.json.bad")).unwrap(), "{ not json");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn two_lists() -> Doc {
+        let task = |id, list: &str| Task { id, list: list.into(), title: format!("t{id}"), ..Task::default() };
+        let mut d = Doc {
+            lists: vec![List { id: "l1".into(), name: "Work".into() }, List { id: "l2".into(), name: "Home".into() }],
+            tasks: vec![task(1, "l1"), task(2, "l2"), task(3, "l2"), task(4, "l1")],
+            ..Doc::default()
+        };
+        d.ui.current = "l2".into();
+        d
+    }
+
+    #[test]
+    fn removing_a_list_takes_its_tasks_and_undo_brings_everything_back() {
+        let mut d = two_lists();
+        let (list, pos, gone) = d.remove_list("l2").expect("removed");
+        assert_eq!(d.lists.len(), 1);
+        assert_eq!(d.ui.current, "l1");
+        assert_eq!(d.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(gone.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 3]);
+
+        d.restore_list(list, pos, gone);
+        assert_eq!(d.lists.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Work", "Home"]);
+        assert_eq!(d.ui.current, "l2");
+        assert_eq!(d.tasks.iter().filter(|t| t.list == "l2").count(), 2);
+        assert_eq!(d.tasks.len(), 4);
+    }
+
+    #[test]
+    fn the_last_list_cannot_be_removed() {
+        let mut d = two_lists();
+        assert!(d.remove_list("l1").is_some());
+        assert!(d.remove_list("l2").is_none());
+        assert_eq!(d.lists.len(), 1);
+    }
+
+    #[test]
+    fn restoring_never_overwrites_ids_reused_in_the_meantime() {
+        let mut d = two_lists();
+        let (list, pos, gone) = d.remove_list("l2").expect("removed");
+        d.lists.push(List { id: "l2".into(), name: "New".into() });
+        d.tasks.push(Task { id: 2, list: "l2".into(), title: "new".into(), ..Task::default() });
+        d.restore_list(list, pos, gone);
+        let mut ids: Vec<u64> = d.tasks.iter().map(|t| t.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 5);
+        assert_eq!(d.lists.len(), 3);
+        assert_eq!(d.tasks.iter().filter(|t| t.title == "new" && t.list == "l2").count(), 1);
+        let home = d.lists.iter().find(|l| l.name == "Home").expect("restored");
+        assert_eq!(d.tasks.iter().filter(|t| t.list == home.id).count(), 2);
     }
 }

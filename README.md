@@ -45,7 +45,7 @@ and ships as **a single 6.8 MB exe**. No installer, no account, no Electron.
 <td width="50%" valign="top">
 
 ### ⚡ Capture in seconds
-Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app, type the task, hit <kbd>Enter</kbd> twice. Back to work.
+Press the global shortcut from any app, type the task, hit <kbd>Enter</kbd> twice. The shortcut is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> when another app already uses that one; the app shows which at the bottom of its window.
 
 ### ✅ Satisfying to finish
 One click marks a task done. It fades into a **Done** section, the progress bar moves, and anything can be undone.
@@ -57,7 +57,7 @@ Each task has a "what needs to be done" field and optional notes. Click a task t
 <td width="50%" valign="top">
 
 ### 🗂 Several lists
-Work, home, a side project. Each list has its own counter and progress.
+Work, home, a side project. Each list has its own counter and progress, and can be renamed or deleted (with undo) from buttons next to its name.
 
 ### 🌍 Write in any language
 The interface is English, but your text follows its own direction. Hebrew and Arabic align right and read right-to-left; mixed lines just work.
@@ -79,7 +79,7 @@ Closing the window tucks it into the tray, where it uses about 2 MB of memory an
 
 | | |
 | --- | --- |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Open MyTasks from anywhere <sub>(falls back to <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> if taken)</sub> |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Open MyTasks from anywhere (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> if another app already uses it) |
 | <kbd>Enter</kbd> | Next field, then add the task |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Select a task |
 | <kbd>Space</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Mark the selected task done |

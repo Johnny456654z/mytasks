@@ -102,9 +102,20 @@ impl App {
             let mut chips: Vec<Element<'_, Message>> = self.doc.lists.iter().map(|l| self.list_chip(l)).collect();
             chips.push(new_list);
             col = col.push(container(row(chips).spacing(8).align_y(Vertical::Center).wrap()).width(Fill));
-            col = col.push(title);
+            let small = |label: &'static str, m: Message, c: iced::Color| {
+                button(text(label).size(12)).padding([4, 10]).on_press(m).style(theme::ghost(c))
+            };
+            let mut line = row![title].spacing(6).align_y(Vertical::Center);
+            if !renaming {
+                line = line.push(small("Rename", Message::StartListEdit(Some(current.clone())), MUTED));
+                if self.doc.lists.len() > 1 {
+                    line = line.push(hint_tip(small("Delete list", Message::DeleteList, theme::ROSE), "Removes this list and its tasks. Can be undone."));
+                }
+            }
+            col = col.push(line);
         } else {
-            col = col.push(row![title, new_list].spacing(12).align_y(Vertical::Center));
+            let rename = button(text("Rename").size(12)).padding([4, 10]).on_press(Message::StartListEdit(Some(current.clone()))).style(theme::ghost(MUTED));
+            col = col.push(row![title, rename, new_list].spacing(8).align_y(Vertical::Center));
         }
         col.push(progress).padding(Padding { top: 8.0, right: PAD, bottom: 0.0, left: PAD }).into()
     }
@@ -437,7 +448,7 @@ impl App {
             step("+", VIOLET, "Add a task", "Type the task name and press Enter, type what needs to be done (optional) and press Enter again.".into()),
             step("✓", MINT, "Mark as done", "Click the circle on the left of a task. It moves down to the Done section, and you can undo that or move it back.".into()),
             step("✎", PINK, "Details and notes", "Click a task to open it, change its name or details and add notes. Everything saves by itself. Click it again to close.".into()),
-            step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Double-click a list name to rename it.".into()),
+            step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Rename and Delete list sit next to the list name.".into()),
             step("⚡", INDIGO, "Quick access", if hk.is_empty() {
                 "The icon next to the clock opens the app. The ✕ button only hides it there. To quit completely, right-click that icon.".to_string()
             } else {

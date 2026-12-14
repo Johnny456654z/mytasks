@@ -48,6 +48,8 @@ struct Expanded {
 enum Undo {
     Deleted(Task),
     Completed(u64),
+    /// A whole list, where it sat among the lists, and the tasks that went with it.
+    DeletedList(List, usize, Vec<Task>),
 }
 
 struct ListEdit {
@@ -114,6 +116,8 @@ pub enum Message {
     Undo,
     SelectList(String),
     StartListEdit(Option<String>),
+    /// Deletes the list on screen together with its tasks (undoable).
+    DeleteList,
     ListEditChanged(String),
     CommitListEdit,
     ToggleShowDone,
@@ -363,6 +367,23 @@ impl App {
         self.show_toast("Task deleted", true)
     }
 
+    fn delete_list(&mut self) -> Cmd<Message> {
+        let id = self.doc.ui.current.clone();
+        self.finish_completing();
+        let Some((list, pos, gone)) = self.doc.remove_list(&id) else { return Cmd::none() };
+        self.expanded = None;
+        self.selected = None;
+        self.list_edit = None;
+        let text = match gone.len() {
+            0 => format!("List \u{201c}{}\u{201d} deleted", list.name),
+            1 => format!("List \u{201c}{}\u{201d} and its 1 task deleted", list.name),
+            n => format!("List \u{201c}{}\u{201d} and its {n} tasks deleted", list.name),
+        };
+        self.undo = Some(Undo::DeletedList(list, pos, gone));
+        self.save();
+        self.show_toast(text, true)
+    }
+
     fn commit_list_edit(&mut self) {
         let Some(edit) = self.list_edit.take() else { return };
         let name = edit.name.trim().to_string();
@@ -530,6 +551,10 @@ impl App {
                         self.doc.tasks.push(t);
                         self.doc.normalize();
                     }
+                    Some(Undo::DeletedList(list, pos, tasks)) => {
+                        self.doc.restore_list(list, pos, tasks);
+                        self.selected = None;
+                    }
                     // The task keeps its old `order`, so it returns to where it was.
                     Some(Undo::Completed(id)) => {
                         if let Some(t) = self.doc.task_mut(id) {
@@ -549,6 +574,7 @@ impl App {
                 self.save();
                 return operation::focus(Id::new(ADD_INPUT));
             }
+            Message::DeleteList => return self.delete_list(),
             Message::StartListEdit(id) => {
                 let name = id
                     .as_ref()
