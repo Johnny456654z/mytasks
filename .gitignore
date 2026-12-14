@@ -1,0 +1,11 @@
+# Build output
+/target/
+*.exe
+
+# Personal data and logs (the app keeps these in %APPDATA%\MyTasks)
+tasks.json
+tasks.json.*
+mytasks.log
+
+# Local scratch
+/preview-*.png

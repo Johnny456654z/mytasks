@@ -1,0 +1,33 @@
+name: Release
+
+# Pushing a tag like v1.2.0 builds MyTasks.exe and publishes it on the Releases page.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp target/release/mytasks.exe MyTasks.exe
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # The release already exists: only add the exe if it has none.
+            gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx MyTasks.exe \
+              || gh release upload "$TAG" MyTasks.exe
+          else
+            gh release create "$TAG" MyTasks.exe --title "MyTasks $TAG" --generate-notes
+          fi

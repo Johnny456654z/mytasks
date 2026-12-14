@@ -1,0 +1,796 @@
+//! The task app: state, messages and update logic.
+//! Drawing lives in `view`, tray / hotkey plumbing in `platform`.
+
+mod platform;
+mod view;
+
+use crate::store::{Doc, List, Store, Task, now};
+use crate::win;
+use global_hotkey::GlobalHotKeyManager;
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{Id, operation, scrollable, text_editor};
+use iced::{Subscription, Task as Cmd, event, window};
+use platform::{MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
+use std::time::{Duration, Instant};
+
+pub const TITLE: &str = "MyTasks";
+
+const ADD_INPUT: &str = "add";
+const ADD_DETAILS: &str = "add-details";
+const TASKS: &str = "tasks";
+/// How long a freshly added task stays highlighted.
+const FLASH: Duration = Duration::from_millis(1400);
+const LIST_INPUT: &str = "list-edit";
+/// How long a finished task lingers (check fills, line strikes, row fades) before moving.
+const COMPLETE: Duration = Duration::from_millis(700);
+const FILL: Duration = Duration::from_millis(220);
+const FADE_FROM: Duration = Duration::from_millis(430);
+const TOAST_FOR: Duration = Duration::from_secs(6);
+/// Typing in the editor is saved this long after the last keystroke.
+const SAVE_DELAY: Duration = Duration::from_millis(600);
+/// How long after hiding the window its memory is handed back to Windows.
+const TRIM_AFTER: Duration = Duration::from_millis(1500);
+/// Pixels the list travels per wheel notch.
+const SCROLL_STEP: f32 = 80.0;
+/// How quickly the list closes the distance to its target (per second; higher is snappier).
+const SCROLL_SPEED: f32 = 16.0;
+
+struct Expanded {
+    id: u64,
+    title: String,
+    details: text_editor::Content,
+    notes: text_editor::Content,
+    /// Notes stay folded away until asked for, or when the task already has some.
+    notes_open: bool,
+}
+
+/// What the toast's "undo" button takes back.
+enum Undo {
+    Deleted(Task),
+    Completed(u64),
+}
+
+struct ListEdit {
+    /// `None` while creating a new list.
+    id: Option<String>,
+    name: String,
+}
+
+struct Toast {
+    text: String,
+    undo: bool,
+    error: bool,
+}
+
+pub struct App {
+    store: Store,
+    doc: Doc,
+    add_text: String,
+    add_details: String,
+    /// The task that was just added, highlighted briefly so the eye finds it.
+    flash: Option<(u64, Instant)>,
+    expanded: Option<Expanded>,
+    selected: Option<u64>,
+    list_edit: Option<ListEdit>,
+    completing: Vec<(u64, Instant)>,
+    shown_progress: f32,
+    /// Smooth wheel scrolling: where the list is, where it is gliding to, and how far it can go.
+    scroll_y: f32,
+    scroll_target: f32,
+    scroll_max: f32,
+    /// Time of the last glide step; `None` while the list is at rest.
+    scroll_at: Option<Instant>,
+    toast: Option<Toast>,
+    toast_gen: u64,
+    dirty: bool,
+    save_gen: u64,
+    undo: Option<Undo>,
+    help: bool,
+    window: Option<window::Id>,
+    visible: bool,
+    focused: bool,
+    hotkey_label: &'static str,
+    tray: Tray,
+    // Kept alive for the life of the app; dropping it unregisters the hotkey.
+    _hotkeys: Option<GlobalHotKeyManager>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    WindowReady(Option<window::Id>),
+    AddChanged(String),
+    AddDetailsChanged(String),
+    /// Enter in the name field: move on to "what to do".
+    AddNext,
+    AddSubmit,
+    ShowNotes,
+    Toggle(u64),
+    Open(u64),
+    Close,
+    EditTitle(String),
+    EditDetails(text_editor::Action),
+    EditNotes(text_editor::Action),
+    Delete(u64),
+    Undo,
+    SelectList(String),
+    StartListEdit(Option<String>),
+    ListEditChanged(String),
+    CommitListEdit,
+    ToggleShowDone,
+    Key(Key, keyboard::Modifiers, bool),
+    Focus(bool),
+    Frame,
+    /// The mouse wheel turned over the task list.
+    Wheel(iced::mouse::ScrollDelta),
+    /// One step of the scroll glide.
+    ScrollFrame,
+    /// The list reported its position (after a glide step, a scrollbar drag or a resize).
+    Scrolled(scrollable::Viewport),
+    Hotkey,
+    TrayClick,
+    Menu(String),
+    CloseRequested,
+    Drag,
+    Minimize,
+    Hide,
+    ResizeDir(window::Direction),
+    Maximize,
+    ToggleHelp,
+    Noop,
+    /// Sent a moment after hiding, once the window is really gone.
+    TrimMemory,
+    ToastTimeout(u64),
+    SaveDue(u64),
+    #[cfg(feature = "devshot")]
+    DevShot(window::Screenshot),
+}
+
+/// Emits `msg` after `wait` without blocking the async executor.
+fn after(wait: Duration, msg: Message) -> Cmd<Message> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let _ = tx.send(());
+    });
+    Cmd::perform(async move { let _ = rx.await; }, move |_| msg)
+}
+fn editor_text(c: &text_editor::Content) -> String {
+    let mut s = c.text();
+    if s.ends_with('\n') {
+        s.pop();
+    }
+    s
+}
+
+impl App {
+    pub fn new(start_hidden: bool) -> (Self, Cmd<Message>) {
+        let store = Store::new(crate::data_dir());
+        let doc = match store.load() {
+            Ok(doc) => doc,
+            Err(e) => {
+                win::error_box(TITLE, &format!("Could not read {}:\n{e}\n\nThe file was not changed. Close any program that may be locking it and try again.", store.path().display()));
+                std::process::exit(1);
+            }
+        };
+        let hotkeys = GlobalHotKeyManager::new().ok();
+        let hotkey_label = hotkeys.as_ref().and_then(platform::register_hotkey).unwrap_or("");
+        let tray = platform::build_tray(hotkey_label, doc.ui.lite);
+        let mut app = Self {
+            store,
+            doc,
+            add_text: String::new(),
+            add_details: String::new(),
+            flash: None,
+            expanded: None,
+            selected: None,
+            list_edit: None,
+            completing: Vec::new(),
+            shown_progress: 0.0,
+            scroll_y: 0.0,
+            scroll_target: 0.0,
+            scroll_max: f32::INFINITY,
+            scroll_at: None,
+            toast: None,
+            toast_gen: 0,
+            dirty: false,
+            save_gen: 0,
+            undo: None,
+            help: false,
+            window: None,
+            visible: !start_hidden,
+            focused: !start_hidden,
+            hotkey_label,
+            tray,
+            _hotkeys: hotkeys,
+        };
+        app.shown_progress = app.target_progress();
+        let boot = Cmd::batch([
+            window::oldest().map(Message::WindowReady),
+            operation::focus(Id::new(ADD_INPUT)),
+            // Started in the tray (e.g. with Windows): give startup memory back once it settles.
+            if start_hidden { after(Duration::from_secs(3), Message::TrimMemory) } else { Cmd::none() },
+        ]);
+        app.help = !app.doc.ui.seen_help;
+        (app, boot)
+    }
+
+    fn save(&mut self) {
+        self.dirty = false;
+        if let Err(e) = self.store.save(&self.doc) {
+            self.toast = Some(Toast { text: format!("Saving failed: {e}"), undo: false, error: true });
+        }
+    }
+
+    fn target_progress(&self) -> f32 {
+        let list = &self.doc.ui.current;
+        let all: Vec<&Task> = self.doc.tasks.iter().filter(|t| &t.list == list).collect();
+        if all.is_empty() {
+            return 0.0;
+        }
+        let done = all
+            .iter()
+            .filter(|t| t.done || self.completing.iter().any(|(id, _)| *id == t.id))
+            .count();
+        done as f32 / all.len() as f32
+    }
+
+    fn animating(&self) -> bool {
+        !self.completing.is_empty()
+            || self.flash.is_some()
+            || (self.shown_progress - self.target_progress()).abs() > 0.002
+    }
+
+    /// Task ids in on-screen order, for keyboard selection.
+    fn visible_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self.doc.open_tasks().iter().map(|t| t.id).collect();
+        if self.doc.ui.show_done {
+            ids.extend(self.doc.done_tasks().iter().map(|t| t.id));
+        }
+        ids
+    }
+
+    fn show_toast(&mut self, text: impl Into<String>, undo: bool) -> Cmd<Message> {
+        self.toast = Some(Toast { text: text.into(), undo, error: false });
+        self.toast_gen += 1;
+        let generation = self.toast_gen;
+        after(TOAST_FOR, Message::ToastTimeout(generation))
+    }
+
+    /// Writes pending edits now (used before hiding, closing an editor or quitting).
+    fn flush(&mut self) {
+        if self.dirty {
+            self.dirty = false;
+            self.save();
+        }
+    }
+
+    /// Marks the document changed and saves shortly after typing pauses.
+    fn save_soon(&mut self) -> Cmd<Message> {
+        self.dirty = true;
+        self.save_gen += 1;
+        after(SAVE_DELAY, Message::SaveDue(self.save_gen))
+    }
+
+    /// Finishes every completion animation at once, so no check-off is lost.
+    fn finish_completing(&mut self) {
+        if self.completing.is_empty() {
+            return;
+        }
+        for (id, _) in std::mem::take(&mut self.completing) {
+            if let Some(t) = self.doc.task_mut(id) {
+                t.done = true;
+                t.done_at = Some(crate::store::now());
+            }
+            if self.selected == Some(id) {
+                self.selected = None;
+            }
+        }
+        self.dirty = false;
+        self.save();
+    }
+
+    fn show(&mut self) -> Cmd<Message> {
+        self.visible = true;
+        let Some(id) = self.window else { return Cmd::none() };
+        Cmd::batch([
+            window::set_mode(id, window::Mode::Windowed),
+            window::minimize(id, false),
+            window::gain_focus(id),
+            if self.expanded.is_none() && self.list_edit.is_none() {
+                operation::focus(Id::new(ADD_INPUT))
+            } else {
+                Cmd::none()
+            },
+        ])
+    }
+
+    fn hide(&mut self) -> Cmd<Message> {
+        self.finish_completing();
+        self.flush();
+        self.visible = false;
+        self.focused = false;
+        let hide = self.window.map_or(Cmd::none(), |id| window::set_mode(id, window::Mode::Hidden));
+        Cmd::batch([hide, after(TRIM_AFTER, Message::TrimMemory)])
+    }
+
+    fn open_editor(&mut self, id: u64) {
+        if let Some(t) = self.doc.tasks.iter().find(|t| t.id == id) {
+            self.expanded = Some(Expanded {
+                id,
+                title: t.title.clone(),
+                details: text_editor::Content::with_text(&t.details),
+                notes: text_editor::Content::with_text(&t.notes),
+                notes_open: !t.notes.trim().is_empty(),
+            });
+            self.selected = Some(id);
+        }
+    }
+
+    fn toggle(&mut self, id: u64) {
+        if self.completing.iter().any(|(c, _)| *c == id) {
+            return;
+        }
+        let top = self.doc.top_order();
+        let Some(t) = self.doc.task_mut(id) else { return };
+        if t.done {
+            t.done = false;
+            t.done_at = None;
+            t.order = top;
+            self.save();
+        } else {
+            self.completing.push((id, Instant::now()));
+            if self.expanded.as_ref().is_some_and(|e| e.id == id) {
+                self.expanded = None;
+            }
+        }
+    }
+
+    fn delete(&mut self, id: u64) -> Cmd<Message> {
+        let Some(i) = self.doc.tasks.iter().position(|t| t.id == id) else { return Cmd::none() };
+        let ids = self.visible_ids();
+        let pos = ids.iter().position(|x| *x == id);
+        let task = self.doc.tasks.remove(i);
+        self.completing.retain(|(c, _)| *c != id);
+        if self.expanded.as_ref().is_some_and(|e| e.id == id) {
+            self.expanded = None;
+        }
+        if self.selected == Some(id) {
+            // Keep keyboard flow: select the neighbour.
+            self.selected = pos.and_then(|p| ids.get(p + 1).or_else(|| p.checked_sub(1).and_then(|q| ids.get(q)))).copied();
+        }
+        self.undo = Some(Undo::Deleted(task));
+        self.save();
+        self.show_toast("Task deleted", true)
+    }
+
+    fn commit_list_edit(&mut self) {
+        let Some(edit) = self.list_edit.take() else { return };
+        let name = edit.name.trim().to_string();
+        match edit.id {
+            None if !name.is_empty() => {
+                let id = self.doc.next_list_id();
+                self.doc.lists.push(List { id: id.clone(), name });
+                self.doc.ui.current = id;
+            }
+            None => {}
+            Some(id) => {
+                let has_tasks = self.doc.tasks.iter().any(|t| t.list == id);
+                if !name.is_empty() {
+                    if let Some(l) = self.doc.lists.iter_mut().find(|l| l.id == id) {
+                        l.name = name;
+                    }
+                } else if !has_tasks && self.doc.lists.len() > 1 {
+                    self.doc.lists.retain(|l| l.id != id);
+                    self.doc.normalize();
+                }
+            }
+        }
+        self.save();
+    }
+
+    pub fn update(&mut self, message: Message) -> Cmd<Message> {
+        match message {
+            Message::WindowReady(id) => {
+                self.window = id;
+                #[cfg(feature = "devshot")]
+                if let (Some(id), Ok(_)) = (id, std::env::var("MYTASKS_SHOT")) {
+                    if let Some(open) = std::env::var("MYTASKS_OPEN").ok().and_then(|v| v.parse().ok()) {
+                        self.open_editor(open);
+                    }
+                    if let Ok(typed) = std::env::var("MYTASKS_ADD") {
+                        self.add_text = typed;
+                    }
+                    if let Some(sel) = std::env::var("MYTASKS_SELECT").ok().and_then(|v| v.parse().ok()) {
+                        self.selected = Some(sel);
+                    }
+                    return after(Duration::from_millis(1500), Message::Focus(true))
+                        .then(move |_| window::screenshot(id))
+                        .map(Message::DevShot);
+                }
+            }
+            #[cfg(feature = "devshot")]
+            Message::DevShot(s) => {
+                if let Ok(path) = std::env::var("MYTASKS_SHOT") {
+                    if let Ok(f) = std::fs::File::create(path) {
+                        let mut e = png::Encoder::new(f, s.size.width, s.size.height);
+                        e.set_color(png::ColorType::Rgba);
+                        e.set_depth(png::BitDepth::Eight);
+                        if let Ok(mut w) = e.write_header() {
+                            let _ = w.write_image_data(&s.rgba);
+                        }
+                    }
+                }
+                return iced::exit();
+            }
+            Message::AddChanged(s) => self.add_text = s,
+            Message::AddDetailsChanged(s) => self.add_details = s,
+            Message::AddNext => {
+                if !self.add_text.trim().is_empty() {
+                    return operation::focus(Id::new(ADD_DETAILS));
+                } else if let Some(id) = self.selected {
+                    self.open_editor(id);
+                }
+            }
+            Message::AddSubmit => {
+                let title = self.add_text.trim().to_string();
+                if title.is_empty() {
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+                let task = Task {
+                    id: self.doc.next_task_id(),
+                    list: self.doc.ui.current.clone(),
+                    order: self.doc.top_order(),
+                    title,
+                    details: self.add_details.trim().to_string(),
+                    created: now(),
+                    ..Task::default()
+                };
+                self.flash = Some((task.id, Instant::now()));
+                self.doc.tasks.push(task);
+                self.add_text.clear();
+                self.add_details.clear();
+                self.selected = None;
+                self.save();
+                return Cmd::batch([
+                    operation::focus(Id::new(ADD_INPUT)),
+                    operation::snap_to(Id::new(TASKS), scrollable::RelativeOffset::START),
+                ]);
+            }
+            Message::ShowNotes => {
+                if let Some(e) = self.expanded.as_mut() {
+                    e.notes_open = true;
+                }
+            }
+            Message::Toggle(id) => self.toggle(id),
+            Message::Open(id) => {
+                if self.expanded.as_ref().is_some_and(|e| e.id == id) {
+                    self.expanded = None;
+                } else {
+                    self.open_editor(id);
+                }
+            }
+            Message::Close => {
+                self.expanded = None;
+                self.flush();
+            }
+            Message::SaveDue(generation) => {
+                if generation == self.save_gen {
+                    self.flush();
+                }
+            }
+            Message::EditTitle(s) => {
+                if let Some(e) = self.expanded.as_mut() {
+                    e.title = s.clone();
+                    let id = e.id;
+                    if let Some(t) = self.doc.task_mut(id) {
+                        t.title = s;
+                    }
+                    return self.save_soon();
+                }
+            }
+            Message::EditDetails(action) | Message::EditNotes(action) if self.expanded.is_none() => drop(action),
+            Message::EditDetails(action) => {
+                if let Some(e) = self.expanded.as_mut() {
+                    let edit = action.is_edit();
+                    e.details.perform(action);
+                    if edit {
+                        let (id, v) = (e.id, editor_text(&e.details));
+                        if let Some(t) = self.doc.task_mut(id) {
+                            t.details = v;
+                        }
+                        return self.save_soon();
+                    }
+                }
+            }
+            Message::EditNotes(action) => {
+                if let Some(e) = self.expanded.as_mut() {
+                    let edit = action.is_edit();
+                    e.notes.perform(action);
+                    if edit {
+                        let (id, v) = (e.id, editor_text(&e.notes));
+                        if let Some(t) = self.doc.task_mut(id) {
+                            t.notes = v;
+                        }
+                        return self.save_soon();
+                    }
+                }
+            }
+            Message::Delete(id) => return self.delete(id),
+            Message::Undo => {
+                match self.undo.take() {
+                    Some(Undo::Deleted(mut t)) => {
+                        if self.doc.tasks.iter().any(|x| x.id == t.id) {
+                            t.id = self.doc.next_task_id();
+                        }
+                        if !self.doc.lists.iter().any(|l| l.id == t.list) {
+                            t.list = self.doc.ui.current.clone();
+                        }
+                        self.selected = Some(t.id);
+                        self.doc.ui.current = t.list.clone();
+                        self.doc.tasks.push(t);
+                        self.doc.normalize();
+                    }
+                    // The task keeps its old `order`, so it returns to where it was.
+                    Some(Undo::Completed(id)) => {
+                        if let Some(t) = self.doc.task_mut(id) {
+                            t.done = false;
+                            t.done_at = None;
+                        }
+                    }
+                    None => return Cmd::none(),
+                }
+                self.toast = None;
+                self.save();
+            }
+            Message::SelectList(id) => {
+                self.doc.ui.current = id;
+                self.expanded = None;
+                self.selected = None;
+                self.save();
+                return operation::focus(Id::new(ADD_INPUT));
+            }
+            Message::StartListEdit(id) => {
+                let name = id
+                    .as_ref()
+                    .and_then(|id| self.doc.lists.iter().find(|l| &l.id == id))
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default();
+                self.list_edit = Some(ListEdit { id, name });
+                return Cmd::batch([operation::focus(Id::new(LIST_INPUT)), operation::select_all(Id::new(LIST_INPUT))]);
+            }
+            Message::ListEditChanged(s) => {
+                if let Some(e) = self.list_edit.as_mut() {
+                    e.name = s;
+                }
+            }
+            Message::CommitListEdit => {
+                self.commit_list_edit();
+                return operation::focus(Id::new(ADD_INPUT));
+            }
+            Message::ToggleShowDone => {
+                self.doc.ui.show_done = !self.doc.ui.show_done;
+                self.save();
+            }
+            Message::Key(key, mods, captured) => return self.on_key(key, mods, captured),
+            Message::Focus(f) => self.focused = f,
+            Message::Wheel(delta) => {
+                let dy = match delta {
+                    iced::mouse::ScrollDelta::Lines { y, .. } => -y * SCROLL_STEP,
+                    iced::mouse::ScrollDelta::Pixels { y, .. } => -y,
+                };
+                self.scroll_target = (self.scroll_target + dy).clamp(0.0, self.scroll_max);
+                if self.scroll_at.is_none() && (self.scroll_target - self.scroll_y).abs() > 0.5 {
+                    self.scroll_at = Some(Instant::now());
+                }
+            }
+            Message::ScrollFrame => {
+                let Some(last) = self.scroll_at else { return Cmd::none() };
+                let now = Instant::now();
+                let dt = now.duration_since(last).as_secs_f32().min(0.05);
+                let gap = self.scroll_target - self.scroll_y;
+                if gap.abs() < 0.5 {
+                    self.scroll_y = self.scroll_target;
+                    self.scroll_at = None;
+                } else {
+                    self.scroll_y += gap * (1.0 - (-dt * SCROLL_SPEED).exp());
+                    self.scroll_at = Some(now);
+                }
+                return operation::scroll_to(Id::new(TASKS), scrollable::AbsoluteOffset { x: 0.0, y: self.scroll_y });
+            }
+            Message::Scrolled(viewport) => {
+                self.scroll_max = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
+                #[cfg(feature = "devshot")]
+                if let Some(path) = std::env::var_os("MYTASKS_SCROLL_LOG") {
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                        let _ = writeln!(f, "{:.1}", viewport.absolute_offset().y);
+                    }
+                }
+                if self.scroll_at.is_none() {
+                    // At rest: follow whatever moved the list (scrollbar drag, resize, new task).
+                    self.scroll_y = viewport.absolute_offset().y;
+                    self.scroll_target = self.scroll_y;
+                } else {
+                    self.scroll_target = self.scroll_target.min(self.scroll_max);
+                    self.scroll_y = self.scroll_y.min(self.scroll_max);
+                }
+            }
+            Message::Frame => {
+                let now = Instant::now();
+                let mut done_now = None;
+                if self.flash.is_some_and(|(_, at)| at.elapsed() >= FLASH) {
+                    self.flash = None;
+                }
+                let finished: Vec<u64> = self
+                    .completing
+                    .iter()
+                    .filter(|(_, at)| now.duration_since(*at) >= COMPLETE)
+                    .map(|(id, _)| *id)
+                    .collect();
+                if !finished.is_empty() {
+                    self.completing.retain(|(id, _)| !finished.contains(id));
+                    done_now = finished.last().copied();
+                    for id in finished {
+                        if let Some(t) = self.doc.task_mut(id) {
+                            t.done = true;
+                            t.done_at = Some(crate::store::now());
+                        }
+                        if self.selected == Some(id) {
+                            self.selected = None;
+                        }
+                    }
+                    self.save();
+                }
+                let target = self.target_progress();
+                self.shown_progress += (target - self.shown_progress) * 0.16;
+                if (target - self.shown_progress).abs() <= 0.002 {
+                    self.shown_progress = target;
+                }
+                if let Some(id) = done_now {
+                    self.undo = Some(Undo::Completed(id));
+                    return self.show_toast("Task marked as done", true);
+                }
+            }
+            Message::Hotkey => {
+                return if self.visible && self.focused { self.hide() } else { self.show() };
+            }
+            Message::TrayClick => {
+                // A minimized window still counts as "visible", so the tray always brings it up.
+                return self.show();
+            }
+            Message::Menu(id) => match id.as_str() {
+                MENU_OPEN => return self.show(),
+                MENU_AUTOSTART => {
+                    let item = &self.tray.autostart;
+                    let want = item.is_checked();
+                    if !win::set_autostart(want) {
+                        item.set_checked(!want);
+                    }
+                }
+                MENU_LITE => {
+                    self.doc.ui.lite = self.tray.lite.is_checked();
+                    self.save();
+                    return self.show_toast("Takes effect the next time the app starts", false);
+                }
+                MENU_QUIT => {
+                    self.finish_completing();
+                    self.dirty = false;
+                    self.save();
+                    return iced::exit();
+                }
+                _ => {}
+            },
+            Message::CloseRequested | Message::Hide => return self.hide(),
+            Message::Drag => return self.window.map_or(Cmd::none(), window::drag),
+            Message::Minimize => return self.window.map_or(Cmd::none(), |id| window::minimize(id, true)),
+            Message::ResizeDir(d) => return self.window.map_or(Cmd::none(), |id| window::drag_resize(id, d)),
+            Message::Maximize => return self.window.map_or(Cmd::none(), window::toggle_maximize),
+            Message::ToggleHelp => {
+                self.help = !self.help;
+                if !self.doc.ui.seen_help {
+                    self.doc.ui.seen_help = true;
+                    self.save();
+                }
+                if !self.help {
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+            }
+            Message::Noop => {}
+            Message::TrimMemory => {
+                if !self.visible {
+                    win::trim_memory();
+                }
+            }
+            Message::ToastTimeout(generation) => {
+                if generation == self.toast_gen && !self.toast.as_ref().is_some_and(|t| t.error) {
+                    self.toast = None;
+                }
+            }
+        }
+        Cmd::none()
+    }
+
+    fn on_key(&mut self, key: Key, mods: keyboard::Modifiers, captured: bool) -> Cmd<Message> {
+        let ctrl = mods.control();
+        match key.as_ref() {
+            Key::Named(Named::Escape) => {
+                if self.help {
+                    return self.update(Message::ToggleHelp);
+                }
+                if self.list_edit.take().is_some() {
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+                if self.expanded.take().is_some() {
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+                if !self.add_text.is_empty() || !self.add_details.is_empty() {
+                    self.add_text.clear();
+                    self.add_details.clear();
+                    return Cmd::none();
+                }
+                if self.selected.take().is_some() {
+                    return Cmd::none();
+                }
+                return self.hide();
+            }
+            _ if self.expanded.is_some() || self.list_edit.is_some() => return Cmd::none(),
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("z") => return self.update(Message::Undo),
+            Key::Character(c) if ctrl && (c.eq_ignore_ascii_case("n") || c.eq_ignore_ascii_case("l")) => {
+                self.selected = None;
+                return operation::focus(Id::new(ADD_INPUT));
+            }
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("d") => {
+                if let Some(id) = self.selected {
+                    self.toggle(id);
+                }
+            }
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("e") => {
+                if let Some(id) = self.selected {
+                    self.open_editor(id);
+                }
+            }
+            Key::Named(Named::Space) if !captured => {
+                if let Some(id) = self.selected {
+                    self.toggle(id);
+                }
+            }
+            Key::Named(Named::Delete) if !captured || (self.add_text.is_empty() && self.add_details.is_empty()) => {
+                if let Some(id) = self.selected {
+                    return self.delete(id);
+                }
+            }
+            Key::Named(Named::ArrowDown | Named::ArrowUp) => {
+                let ids = self.visible_ids();
+                if ids.is_empty() {
+                    return Cmd::none();
+                }
+                let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
+                let pos = self.selected.and_then(|s| ids.iter().position(|x| *x == s));
+                self.selected = match (pos, down) {
+                    (None, true) => ids.first().copied(),
+                    (None, false) => None,
+                    (Some(p), true) => ids.get(p + 1).copied().or(Some(ids[p])),
+                    (Some(0), false) => None,
+                    (Some(p), false) => ids.get(p - 1).copied(),
+                };
+            }
+            _ => {}
+        }
+        Cmd::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            event::listen_raw(platform::on_event),
+            window::close_requests().map(|_| Message::CloseRequested),
+            Subscription::run(platform::events),
+        ];
+        if self.animating() {
+            subs.push(window::frames().map(|_| Message::Frame));
+        }
+        if self.scroll_at.is_some() {
+            subs.push(window::frames().map(|_| Message::ScrollFrame));
+        }
+        Subscription::batch(subs)
+    }
+}

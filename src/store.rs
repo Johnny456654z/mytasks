@@ -1,0 +1,243 @@
+//! Task data model and persistence: tasks.json in the app data folder,
+//! written atomically (temp file + rename), with a once-per-launch backup.
+
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Task {
+    pub id: u64,
+    pub list: String,
+    pub order: i64,
+    pub done: bool,
+    pub title: String,
+    pub details: String,
+    pub notes: String,
+    pub created: i64,
+    pub done_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct List {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ui {
+    pub current: String,
+    #[serde(rename = "showDone")]
+    pub show_done: bool,
+    /// The "how it works" panel opens by itself until it has been seen once.
+    #[serde(rename = "seenHelp", default)]
+    pub seen_help: bool,
+    /// Low-memory mode: draw on the CPU and skip glows (slower, about 100 MB less RAM).
+    #[serde(rename = "lightMode", default)]
+    pub lite: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self { current: String::new(), show_done: true, seen_help: false, lite: false }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doc {
+    pub lists: Vec<List>,
+    pub tasks: Vec<Task>,
+    pub ui: Ui,
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+impl Doc {
+    /// Repairs references so the UI never sees a task without a list.
+    pub fn normalize(&mut self) {
+        if self.lists.is_empty() {
+            self.lists.push(List { id: "l1".into(), name: "My tasks".into() });
+        }
+        let first = self.lists[0].id.clone();
+        for t in &mut self.tasks {
+            if !self.lists.iter().any(|l| l.id == t.list) {
+                t.list = first.clone();
+            }
+        }
+        if !self.lists.iter().any(|l| l.id == self.ui.current) {
+            self.ui.current = first;
+        }
+    }
+
+    pub fn next_task_id(&self) -> u64 {
+        self.tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1
+    }
+
+    pub fn next_list_id(&self) -> String {
+        let n = self
+            .lists
+            .iter()
+            .filter_map(|l| l.id.strip_prefix('l')?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        format!("l{}", n + 1)
+    }
+
+    pub fn task_mut(&mut self, id: u64) -> Option<&mut Task> {
+        self.tasks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Open tasks of the current list, in manual order.
+    pub fn open_tasks(&self) -> Vec<&Task> {
+        let mut v: Vec<&Task> =
+            self.tasks.iter().filter(|t| t.list == self.ui.current && !t.done).collect();
+        v.sort_by_key(|t| (t.order, t.id));
+        v
+    }
+
+    /// Finished tasks of the current list, most recent first.
+    pub fn done_tasks(&self) -> Vec<&Task> {
+        let mut v: Vec<&Task> =
+            self.tasks.iter().filter(|t| t.list == self.ui.current && t.done).collect();
+        v.sort_by_key(|t| std::cmp::Reverse((t.done_at.unwrap_or(0), t.id)));
+        v
+    }
+
+    /// Order value that puts a task at the top of the current open list.
+    pub fn top_order(&self) -> i64 {
+        self.open_tasks().first().map_or(0, |t| t.order - 1)
+    }
+}
+
+pub struct Store {
+    path: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { path: dir.join("tasks.json") }
+    }
+
+    /// Loads the document. A missing file starts empty. A file that fails to parse is
+    /// copied to tasks.json.bad and the app starts empty. A file that exists but can't be
+    /// read is an error, so the caller never overwrites data it could not see.
+    pub fn load(&self) -> io::Result<Doc> {
+        let mut doc = match std::fs::read(&self.path) {
+            Ok(bytes) => match serde_json::from_slice::<Doc>(&bytes) {
+                Ok(doc) => {
+                    if !doc.tasks.is_empty() {
+                        let _ = std::fs::copy(&self.path, self.path.with_extension("json.bak"));
+                    }
+                    doc
+                }
+                Err(_) => {
+                    let _ = std::fs::copy(&self.path, self.path.with_extension("json.bad"));
+                    Doc::default()
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Doc::default(),
+            Err(e) => return Err(e),
+        };
+        doc.normalize();
+        Ok(doc)
+    }
+
+    /// Reads only the low-memory flag, without the side effects of `load`.
+    /// Needed before the window exists, to pick the renderer.
+    pub fn lite_mode(&self) -> bool {
+        std::fs::read(&self.path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Doc>(&b).ok())
+            .is_some_and(|d| d.ui.lite)
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn save(&self, doc: &Doc) -> io::Result<()> {
+        let json = serde_json::to_string_pretty(doc).map_err(io::Error::other)?;
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, &self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: u64, list: &str, order: i64, done_at: Option<i64>) -> Task {
+        Task { id, list: list.into(), order, done: done_at.is_some(), done_at, ..Task::default() }
+    }
+
+    fn doc() -> Doc {
+        let mut d = Doc {
+            lists: vec![List { id: "l1".into(), name: "a".into() }, List { id: "l2".into(), name: "b".into() }],
+            tasks: vec![task(1, "l1", 5, None), task(2, "l1", 1, None), task(3, "l1", 0, Some(10)), task(4, "l1", 0, Some(20)), task(5, "l2", 0, None)],
+            ui: Ui::default(),
+        };
+        d.normalize();
+        d
+    }
+
+    #[test]
+    fn normalize_repairs_missing_list_and_current() {
+        let mut d = Doc { tasks: vec![task(1, "gone", 0, None)], ..Doc::default() };
+        d.normalize();
+        assert_eq!(d.lists.len(), 1);
+        assert_eq!(d.tasks[0].list, d.lists[0].id);
+        assert_eq!(d.ui.current, d.lists[0].id);
+    }
+
+    #[test]
+    fn open_tasks_follow_manual_order_and_done_sink_newest_first() {
+        let d = doc();
+        assert_eq!(d.open_tasks().iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(d.done_tasks().iter().map(|t| t.id).collect::<Vec<_>>(), [4, 3]);
+    }
+
+    #[test]
+    fn new_task_goes_on_top_and_gets_a_fresh_id() {
+        let d = doc();
+        assert_eq!(d.next_task_id(), 6);
+        assert!(d.top_order() < d.open_tasks()[0].order);
+        assert_eq!(d.next_list_id(), "l3");
+    }
+
+    #[test]
+    fn save_then_load_round_trips_and_missing_file_is_empty() {
+        let dir = std::env::temp_dir().join(format!("mytasks-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(dir.clone());
+        assert!(store.load().unwrap().tasks.is_empty());
+        let mut d = doc();
+        d.tasks[0].title = "שלום 24".into();
+        store.save(&d).unwrap();
+        let back = store.load().unwrap();
+        assert_eq!(back.tasks.len(), 5);
+        assert_eq!(back.tasks[0].title, "שלום 24");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn broken_file_is_kept_aside_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("mytasks-test-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.json"), "{ not json").unwrap();
+        let store = Store::new(dir.clone());
+        assert!(store.load().unwrap().tasks.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("tasks.json.bad")).unwrap(), "{ not json");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
