@@ -1,6 +1,6 @@
 [package]
 name = "mytasks"
-version = "1.0.1"
+version = "1.0.2"
 description = "A fast, native Windows task manager in a single small exe"
 license = "MIT"
 edition = "2024"

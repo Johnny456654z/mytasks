@@ -281,6 +281,17 @@ pub fn check(fill: f32, fade: f32) -> impl Fn(&Theme, button::Status) -> button:
     }
 }
 
+/// Filled red button for the one destructive confirmation.
+pub fn danger(_: &Theme, status: button::Status) -> button::Style {
+    let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: Some(Background::Color(if hot { mix(ROSE, PAPER, 0.15) } else { ROSE })),
+        text_color: Color::from_rgb8(0x1B, 0x0B, 0x12),
+        border: radius(9.0),
+        ..button::Style::default()
+    }
+}
+
 pub fn ghost(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);

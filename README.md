@@ -57,7 +57,7 @@ Each task has a "what needs to be done" field and optional notes. Click a task t
 <td width="50%" valign="top">
 
 ### 🗂 Several lists
-Work, home, a side project. Each list has its own counter and progress, and can be renamed or deleted (with undo) from buttons next to its name.
+Work, home, a side project. Each list has its own counter and progress, double-click its name to rename it, or delete it with the button next to the name (it asks first, and can be undone).
 
 ### 🌍 Write in any language
 The interface is English, but your text follows its own direction. Hebrew and Arabic align right and read right-to-left; mixed lines just work.

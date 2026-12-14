@@ -76,6 +76,8 @@ pub struct App {
     list_edit: Option<ListEdit>,
     completing: Vec<(u64, Instant)>,
     shown_progress: f32,
+    /// Set while the "delete this list?" dialog is open.
+    confirm_delete: bool,
     /// Smooth wheel scrolling: where the list is, where it is gliding to, and how far it can go.
     scroll_y: f32,
     scroll_target: f32,
@@ -116,7 +118,10 @@ pub enum Message {
     Undo,
     SelectList(String),
     StartListEdit(Option<String>),
-    /// Deletes the list on screen together with its tasks (undoable).
+    /// Opens the "delete this list?" dialog.
+    AskDeleteList,
+    CancelDeleteList,
+    /// Confirmed: deletes the list on screen together with its tasks (undoable).
     DeleteList,
     ListEditChanged(String),
     CommitListEdit,
@@ -190,6 +195,7 @@ impl App {
             list_edit: None,
             completing: Vec::new(),
             shown_progress: 0.0,
+            confirm_delete: false,
             scroll_y: 0.0,
             scroll_target: 0.0,
             scroll_max: f32::INFINITY,
@@ -421,6 +427,9 @@ impl App {
                     if let Ok(typed) = std::env::var("MYTASKS_ADD") {
                         self.add_text = typed;
                     }
+                    if std::env::var_os("MYTASKS_CONFIRM").is_some() {
+                        self.confirm_delete = true;
+                    }
                     if let Some(sel) = std::env::var("MYTASKS_SELECT").ok().and_then(|v| v.parse().ok()) {
                         self.selected = Some(sel);
                     }
@@ -574,7 +583,13 @@ impl App {
                 self.save();
                 return operation::focus(Id::new(ADD_INPUT));
             }
-            Message::DeleteList => return self.delete_list(),
+            Message::AskDeleteList => self.confirm_delete = self.doc.lists.len() > 1,
+            Message::CancelDeleteList => self.confirm_delete = false,
+            Message::DeleteList => {
+                if std::mem::take(&mut self.confirm_delete) {
+                    return self.delete_list();
+                }
+            }
             Message::StartListEdit(id) => {
                 let name = id
                     .as_ref()
@@ -740,6 +755,10 @@ impl App {
         let ctrl = mods.control();
         match key.as_ref() {
             Key::Named(Named::Escape) => {
+                if self.confirm_delete {
+                    self.confirm_delete = false;
+                    return Cmd::none();
+                }
                 if self.help {
                     return self.update(Message::ToggleHelp);
                 }
@@ -759,7 +778,7 @@ impl App {
                 }
                 return self.hide();
             }
-            _ if self.expanded.is_some() || self.list_edit.is_some() => return Cmd::none(),
+            _ if self.confirm_delete || self.expanded.is_some() || self.list_edit.is_some() => return Cmd::none(),
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("z") => return self.update(Message::Undo),
             Key::Character(c) if ctrl && (c.eq_ignore_ascii_case("n") || c.eq_ignore_ascii_case("l")) => {
                 self.selected = None;

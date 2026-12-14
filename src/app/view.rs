@@ -30,6 +30,9 @@ impl App {
         if self.help {
             layers.push(self.help_layer());
         }
+        if self.confirm_delete {
+            layers.push(self.confirm_delete_layer());
+        }
         layers.push(resize_edges());
         stack(layers).width(Fill).height(Fill).into()
     }
@@ -102,20 +105,15 @@ impl App {
             let mut chips: Vec<Element<'_, Message>> = self.doc.lists.iter().map(|l| self.list_chip(l)).collect();
             chips.push(new_list);
             col = col.push(container(row(chips).spacing(8).align_y(Vertical::Center).wrap()).width(Fill));
-            let small = |label: &'static str, m: Message, c: iced::Color| {
-                button(text(label).size(12)).padding([4, 10]).on_press(m).style(theme::ghost(c))
-            };
             let mut line = row![title].spacing(6).align_y(Vertical::Center);
-            if !renaming {
-                line = line.push(small("Rename", Message::StartListEdit(Some(current.clone())), MUTED));
-                if self.doc.lists.len() > 1 {
-                    line = line.push(hint_tip(small("Delete list", Message::DeleteList, theme::ROSE), "Removes this list and its tasks. Can be undone."));
-                }
+            if !renaming && self.doc.lists.len() > 1 {
+                line = line.push(
+                    button(text("Delete list").size(12)).padding([4, 10]).on_press(Message::AskDeleteList).style(theme::ghost(theme::ROSE)),
+                );
             }
             col = col.push(line);
         } else {
-            let rename = button(text("Rename").size(12)).padding([4, 10]).on_press(Message::StartListEdit(Some(current.clone()))).style(theme::ghost(MUTED));
-            col = col.push(row![title, rename, new_list].spacing(8).align_y(Vertical::Center));
+            col = col.push(row![title, new_list].spacing(12).align_y(Vertical::Center));
         }
         col.push(progress).padding(Padding { top: 8.0, right: PAD, bottom: 0.0, left: PAD }).into()
     }
@@ -448,7 +446,7 @@ impl App {
             step("+", VIOLET, "Add a task", "Type the task name and press Enter, type what needs to be done (optional) and press Enter again.".into()),
             step("✓", MINT, "Mark as done", "Click the circle on the left of a task. It moves down to the Done section, and you can undo that or move it back.".into()),
             step("✎", PINK, "Details and notes", "Click a task to open it, change its name or details and add notes. Everything saves by itself. Click it again to close.".into()),
-            step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Rename and Delete list sit next to the list name.".into()),
+            step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Double-click a list name to rename it; Delete list sits next to the name.".into()),
             step("⚡", INDIGO, "Quick access", if hk.is_empty() {
                 "The icon next to the clock opens the app. The ✕ button only hides it there. To quit completely, right-click that icon.".to_string()
             } else {
@@ -476,6 +474,43 @@ impl App {
                 .style(theme::scrim),
         )
         .on_press(Message::ToggleHelp)
+        .into()
+    }
+
+    /// "Are you sure?" before a list and its tasks are deleted.
+    fn confirm_delete_layer(&self) -> Element<'_, Message> {
+        let current = &self.doc.ui.current;
+        let name = self.doc.lists.iter().find(|l| &l.id == current).map_or("", |l| l.name.as_str());
+        let tasks = self.doc.tasks.iter().filter(|t| &t.list == current).count();
+        let body = match tasks {
+            0 => "This list is empty.".to_string(),
+            1 => "The 1 task in it will be deleted too.".to_string(),
+            n => format!("The {n} tasks in it will be deleted too."),
+        };
+        let buttons = row![
+            space().width(Fill),
+            button(text("Cancel").size(13)).padding([7, 16]).on_press(Message::CancelDeleteList).style(theme::ghost(MUTED)),
+            button(text("Delete list").size(13).font(SEMIBOLD)).padding([7, 16]).on_press(Message::DeleteList).style(theme::danger),
+        ]
+        .spacing(8);
+        let content = column![
+            text("Delete this list?").size(18).font(BOLD),
+            aligned(text(name).size(14.5).font(SEMIBOLD).color(CYAN), side(name)),
+            text(body).size(13).color(MUTED),
+            container(buttons).padding(Padding { top: 8.0, ..Padding::ZERO }),
+        ]
+        .spacing(8);
+        let card = mouse_area(container(content).padding([20, 22]).max_width(360).style(theme::help_card)).on_press(Message::Noop);
+        mouse_area(
+            container(card)
+                .width(Fill)
+                .height(Fill)
+                .padding(24)
+                .align_x(Horizontal::Center)
+                .align_y(Vertical::Center)
+                .style(theme::scrim),
+        )
+        .on_press(Message::CancelDeleteList)
         .into()
     }
 
