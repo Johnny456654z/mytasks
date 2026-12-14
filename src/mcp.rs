@@ -4,7 +4,8 @@
 //! the running app notices what was changed.
 
 use crate::store::{Doc, List, Store, Task, now};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -15,9 +16,12 @@ const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "MyTasks is the user's personal to-do app. Use get_tasks to read their lists \
 (open tasks come in the user's own priority order, top first), get_current_task for the task they marked \
-as being worked on right now, and search_tasks to find tasks by text. Tasks are addressed by the numeric id \
-those tools return. You can also add, edit, complete, reorder and delete tasks: change only what the user \
-asked for, and confirm with them before deleting.";
+as being worked on right now, and search_tasks to find tasks by text. Every task has a \"number\": its \
+place in the user's order, so the top open task is 1, the next is 2, and so on; finished tasks come after the \
+open ones. Show tasks to the user with these numbers (#1, #2, #3) and pass them to the other tools. Numbers \
+shift when tasks are added, finished, moved or deleted; every change returns the current numbers. You can \
+also add, edit, complete, reorder and delete tasks: change only what the user asked for, and confirm with \
+them before deleting.";
 
 const READ_ONLY_NOTE: &str = " This connection is read-only: the tools that change tasks are not available.";
 
@@ -26,11 +30,51 @@ pub struct Server {
     read_only: bool,
     /// Whether the file was already copied aside before this connection's first change.
     backed_up: Cell<bool>,
+    /// Number -> task id, as this agent last saw it. A number it sends back is looked up here,
+    /// so it still means the same task when the user reordered the list in the meantime.
+    shown: RefCell<HashMap<u64, u64>>,
 }
 
 impl Server {
     pub fn new(store: Store, read_only: bool) -> Self {
-        Self { store, read_only, backed_up: Cell::new(false) }
+        Self { store, read_only, backed_up: Cell::new(false), shown: RefCell::default() }
+    }
+
+    /// Replaces the "number" an agent sent with the id of the task it stands for.
+    fn resolve(&self, doc: &Doc, mut args: Value) -> Result<Value, String> {
+        let Some(v) = args.get("number").filter(|v| !v.is_null()) else { return Ok(args) };
+        let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches('#').parse().ok())).ok_or("The \"number\" must be a whole number.")?;
+        let seen = self.shown.borrow().get(&n).copied();
+        let id = match seen {
+            Some(id) if doc.tasks.iter().any(|t| t.id == id) => id,
+            Some(_) => return Err(format!("Task {n} no longer exists. Read the tasks again with get_tasks.")),
+            None => *n.checked_sub(1).and_then(|i| order(doc).get(i as usize).copied()).as_ref().ok_or_else(|| format!("There is no task number {n}. Use get_tasks to see the numbers."))?,
+        };
+        args["id"] = json!(id);
+        Ok(args)
+    }
+
+    /// Notes which task each number in a reply stands for.
+    fn remember(&self, doc: &Doc, reply: &Value) {
+        fn walk(v: &Value, found: &mut Vec<u64>) {
+            match v {
+                Value::Object(map) => {
+                    found.extend(map.get("number").and_then(Value::as_u64));
+                    map.values().for_each(|v| walk(v, found));
+                }
+                Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        walk(reply, &mut found);
+        let order = order(doc);
+        let mut shown = self.shown.borrow_mut();
+        for n in found {
+            if let Some(id) = n.checked_sub(1).and_then(|i| order.get(i as usize)) {
+                shown.insert(n, *id);
+            }
+        }
     }
 }
 
@@ -116,19 +160,24 @@ fn handle(server: &Server, msg: &Value) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             let outcome = match server.store.peek() {
-                Ok(mut doc) if WRITERS.contains(&name) => {
-                    if server.read_only {
+                Ok(mut doc) => {
+                    let result = if !WRITERS.contains(&name) {
+                        call(&doc, name, &args)
+                    } else if server.read_only {
                         Err("This connection is read-only, so tasks cannot be changed through it.".to_string())
                     } else {
-                        change(&mut doc, name, &args).and_then(|v| {
+                        server.resolve(&doc, args).and_then(|args| change(&mut doc, name, &args)).and_then(|v| {
                             if !server.backed_up.replace(true) {
                                 server.store.backup_for_agent();
                             }
                             server.store.save(&doc).map(|()| v).map_err(|e| format!("Could not save the tasks file: {e}"))
                         })
+                    };
+                    if let Ok(reply) = &result {
+                        server.remember(&doc, reply);
                     }
+                    result
                 }
-                Ok(doc) => call(&doc, name, &args),
                 Err(e) => Err(format!("Could not read the tasks file: {e}")),
             };
             let (text, failed) = match outcome {
@@ -149,12 +198,12 @@ fn tools(read_only_connection: bool) -> Value {
     let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
     let edits = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let deletes = json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false });
-    let id = json!({ "type": "integer", "description": "The task's id, as returned by get_tasks or search_tasks." });
+    let number = json!({ "type": "integer", "minimum": 1, "description": "The task's number, as returned by get_tasks or search_tasks." });
     let mut all = json!([
         {
             "name": "get_tasks",
             "title": "Read tasks",
-            "description": "Returns the user's task lists with their tasks: title, details, notes, dates, and which task is being worked on right now. Open tasks are in the user's own order, top first. Without arguments it returns every list.",
+            "description": "Returns the user's task lists with their tasks: number, title, details, notes, dates, and which task is being worked on right now. Open tasks are in the user's own order, top first, and their numbers follow that order (1, 2, 3...). Without arguments it returns every list.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -211,13 +260,13 @@ fn tools(read_only_connection: bool) -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "id": id,
+                    "number": number,
                     "title": { "type": "string" },
                     "details": { "type": "string" },
                     "notes": { "type": "string" },
                     "list": { "type": "string", "description": "Name of the list to move the task to." }
                 },
-                "required": ["id"]
+                "required": ["number"]
             },
             "annotations": edits,
         },
@@ -227,26 +276,26 @@ fn tools(read_only_connection: bool) -> Value {
             "description": "Marks a task as done, or with done=false moves a finished task back to the top of its list.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": id, "done": { "type": "boolean", "description": "Default: true." } },
-                "required": ["id"]
+                "properties": { "number": number, "done": { "type": "boolean", "description": "Default: true." } },
+                "required": ["number"]
             },
             "annotations": edits,
         },
         {
             "name": "set_current_task",
             "title": "Set the task being worked on",
-            "description": "Marks one open task as the one the user is working on right now (only one task carries the mark). Call it without an id to clear the mark.",
-            "inputSchema": { "type": "object", "properties": { "id": id } },
+            "description": "Marks one open task as the one the user is working on right now (only one task carries the mark). Call it without a number to clear the mark.",
+            "inputSchema": { "type": "object", "properties": { "number": number } },
             "annotations": edits,
         },
         {
             "name": "move_task",
             "title": "Reorder a task",
-            "description": "Moves an open task to another position among the open tasks of its list. Position 1 is the top.",
+            "description": "Moves an open task to another place among the open tasks of its list: to_number is the number it should have afterwards, and the tasks in between shift by one.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": id, "position": { "type": "integer", "minimum": 1 } },
-                "required": ["id", "position"]
+                "properties": { "number": number, "to_number": { "type": "integer", "minimum": 1, "description": "The number the task should have afterwards." } },
+                "required": ["number", "to_number"]
             },
             "annotations": edits,
         },
@@ -254,7 +303,7 @@ fn tools(read_only_connection: bool) -> Value {
             "name": "delete_task",
             "title": "Delete a task",
             "description": "Deletes a task for good. Ask the user before deleting unless they clearly asked for it; to merely finish a task use set_task_done.",
-            "inputSchema": { "type": "object", "properties": { "id": id }, "required": ["id"] },
+            "inputSchema": { "type": "object", "properties": { "number": number }, "required": ["number"] },
             "annotations": deletes,
         },
         {
@@ -280,9 +329,9 @@ fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str);
     let filled = |key: &str| text(key).map(str::trim).filter(|s| !s.is_empty());
     let task_id = || {
-        let v = args.get("id").filter(|v| !v.is_null()).ok_or("Give the task's \"id\".")?;
-        let id = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or("The \"id\" must be a whole number.")?;
-        if doc.tasks.iter().any(|t| t.id == id) { Ok(id) } else { Err(format!("There is no task with id {id}. Use get_tasks to see the ids.")) }
+        // `Server::resolve` has already turned the agent's "number" into the id.
+        let id = args.get("id").and_then(Value::as_u64).ok_or("Give the task's \"number\".")?;
+        if doc.tasks.iter().any(|t| t.id == id) { Ok(id) } else { Err("That task no longer exists. Read the tasks again with get_tasks.".to_string()) }
     };
     let list_id = |doc: &Doc, name: &str| {
         doc.lists.iter().find(|l| l.name.to_lowercase() == name.to_lowercase()).map(|l| l.id.clone()).ok_or_else(|| {
@@ -375,10 +424,17 @@ fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
         }
         "move_task" => {
             let id = task_id()?;
-            let position = args.get("position").and_then(Value::as_u64).filter(|p| *p >= 1).ok_or("Give a \"position\" of 1 or more (1 is the top).")?;
+            let to = args.get("to_number").and_then(Value::as_u64).ok_or("Give the number the task should get in \"to_number\".")?;
             let Some(list) = doc.tasks.iter().find(|t| t.id == id && !t.done).map(|t| t.list.clone()) else {
-                return Err("Only open tasks have a position.".into());
+                return Err("Only open tasks can be moved.".into());
             };
+            // A task moves within its own list, whose open tasks are numbered first..=last.
+            let first = numbers(doc)[&split(doc, &list).0[0].id];
+            let last = first + split(doc, &list).0.len() as u64 - 1;
+            if !(first..=last).contains(&to) {
+                return Err(format!("The open tasks of that list are numbered {first} to {last}, so to_number must be in that range."));
+            }
+            let position = to - first + 1;
             // `move_open` works on the list on screen; point it at the task's list for a moment.
             let shown = std::mem::replace(&mut doc.ui.current, list);
             doc.move_open(id, position as usize - 1);
@@ -390,7 +446,8 @@ fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
             let i = doc.tasks.iter().position(|t| t.id == id).ok_or("The task is gone.")?;
             let list = list_name(doc, &doc.tasks[i]).to_string();
             let gone = doc.tasks.remove(i);
-            return Ok(json!({ "ok": true, "deleted": describe(&gone, Some(&list)) }));
+            // The deleted task has no number any more.
+            return Ok(json!({ "ok": true, "deleted": describe(&HashMap::new(), &gone, Some(&list)), "open_tasks_now": open_now(doc) }));
         }
         "create_list" => {
             let name = filled("name").ok_or("Give the list a \"name\".")?;
@@ -404,16 +461,12 @@ fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
         _ => return Err(format!("Unknown tool \"{name}\".")),
     };
     let t = doc.tasks.iter().find(|t| t.id == id).ok_or("The task is gone.")?;
-    let mut v = json!({ "ok": true, "task": describe(t, Some(list_name(doc, t))) });
-    if !t.done {
-        let (open, _) = split(doc, &t.list);
-        v["position"] = json!(open.iter().position(|x| x.id == id).map_or(0, |p| p + 1));
-    }
-    Ok(v)
+    Ok(json!({ "ok": true, "task": describe(&numbers(doc), t, Some(list_name(doc, t))), "open_tasks_now": open_now(doc) }))
 }
 
 fn call(doc: &Doc, name: &str, args: &Value) -> Result<Value, String> {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let n = numbers(doc);
     match name {
         "get_tasks" => {
             let status = arg("status").unwrap_or("all");
@@ -429,10 +482,10 @@ fn call(doc: &Doc, name: &str, args: &Value) -> Result<Value, String> {
                     let (open, done) = split(doc, &l.id);
                     let mut entry = json!({ "name": l.name, "open_count": open.len(), "done_count": done.len() });
                     if status != "done" {
-                        entry["open"] = open.iter().map(|t| describe(t, None)).collect();
+                        entry["open"] = open.iter().map(|t| describe(&n, t, None)).collect();
                     }
                     if status != "open" {
-                        entry["done"] = done.iter().map(|t| describe(t, None)).collect();
+                        entry["done"] = done.iter().map(|t| describe(&n, t, None)).collect();
                     }
                     entry
                 })
@@ -450,7 +503,7 @@ fn call(doc: &Doc, name: &str, args: &Value) -> Result<Value, String> {
                 .tasks
                 .iter()
                 .filter(|t| [&t.title, &t.details, &t.notes].iter().any(|s| s.to_lowercase().contains(&query)))
-                .map(|t| describe(t, Some(list_name(doc, t))))
+                .map(|t| describe(&n, t, Some(list_name(doc, t))))
                 .collect();
             Ok(json!({ "count": found.len(), "tasks": found }))
         }
@@ -472,11 +525,44 @@ fn list_name<'a>(doc: &'a Doc, t: &Task) -> &'a str {
 }
 
 fn current(doc: &Doc) -> Value {
-    doc.tasks.iter().find(|t| t.working && !t.done).map_or(Value::Null, |t| describe(t, Some(list_name(doc, t))))
+    doc.tasks.iter().find(|t| t.working && !t.done).map_or(Value::Null, |t| describe(&numbers(doc), t, Some(list_name(doc, t))))
 }
 
-fn describe(t: &Task, list: Option<&str>) -> Value {
-    let mut v = json!({ "id": t.id, "title": t.title, "status": if t.done { "done" } else { "open" } });
+/// Task ids in the order agents count them: every list's open tasks in the user's order,
+/// list after list, then the finished ones. The first is task number 1.
+fn order(doc: &Doc) -> Vec<u64> {
+    let lists: Vec<_> = doc.lists.iter().map(|l| split(doc, &l.id)).collect();
+    let open = lists.iter().flat_map(|(open, _)| open.iter().map(|t| t.id));
+    open.chain(lists.iter().flat_map(|(_, done)| done.iter().map(|t| t.id))).collect()
+}
+
+/// Task id -> its number.
+fn numbers(doc: &Doc) -> HashMap<u64, u64> {
+    order(doc).into_iter().zip(1..).collect()
+}
+
+/// Every open task with its current number, sent back after a change because numbers shift.
+fn open_now(doc: &Doc) -> Value {
+    let n = numbers(doc);
+    let many = doc.lists.len() > 1;
+    doc.lists
+        .iter()
+        .flat_map(|l| split(doc, &l.id).0.into_iter().map(move |t| (l, t)))
+        .map(|(l, t)| {
+            let mut v = json!({ "number": n.get(&t.id), "title": t.title });
+            if many {
+                v["list"] = json!(l.name);
+            }
+            v
+        })
+        .collect()
+}
+
+fn describe(numbers: &HashMap<u64, u64>, t: &Task, list: Option<&str>) -> Value {
+    let mut v = json!({ "title": t.title, "status": if t.done { "done" } else { "open" } });
+    if let Some(n) = numbers.get(&t.id) {
+        v = json!({ "number": n, "title": t.title, "status": v["status"] });
+    }
     if let Some(list) = list {
         v["list"] = json!(list);
     }
@@ -540,6 +626,11 @@ mod tests {
         assert_eq!(v["working_on_now"]["list"], "Work");
         let work = &v["lists"][0];
         assert_eq!(work["open"][0]["title"], "Call the bank");
+        assert_eq!(work["open"][0]["number"], 1);
+        assert_eq!(work["open"][1]["number"], 2);
+        assert!(work["open"][0].get("id").is_none(), "agents see numbers, not ids");
+        assert_eq!(v["lists"][1]["open"][0]["number"], 3, "the next list counts on");
+        assert_eq!(work["done"][0]["number"], 4, "finished tasks come after the open ones");
         assert_eq!(work["open"][0]["working_on_now"], true);
         assert_eq!(work["open"][1]["notes"], "Ask Dana for the numbers");
         assert_eq!(work["done"][0]["done_on"], "2026-12-14");
@@ -587,17 +678,21 @@ mod tests {
         let mut d = doc();
         let added = change(&mut d, "add_task", &json!({ "title": " Buy stamps ", "list": "work", "details": "20 of them" })).unwrap();
         assert_eq!(added["task"]["title"], "Buy stamps");
-        assert_eq!(added["position"], 1);
-        let id = added["task"]["id"].as_u64().unwrap();
-        assert_eq!(change(&mut d, "add_task", &json!({ "title": "Last", "list": "Work", "position": "bottom" })).unwrap()["position"], 4);
+        assert_eq!(added["task"]["number"], 1);
+        assert_eq!(added["open_tasks_now"][1], json!({ "number": 2, "title": "Call the bank", "list": "Work" }));
+        let id = d.tasks.iter().find(|t| t.title == "Buy stamps").unwrap().id;
+        assert_eq!(change(&mut d, "add_task", &json!({ "title": "Last", "list": "Work", "position": "bottom" })).unwrap()["task"]["number"], 4);
         assert_eq!(d.ui.current, "l1", "the list on screen is left alone");
 
-        let moved = change(&mut d, "move_task", &json!({ "id": id, "position": 3 })).unwrap();
-        assert_eq!(moved["position"], 3);
+        let moved = change(&mut d, "move_task", &json!({ "id": id, "to_number": 3 })).unwrap();
+        assert_eq!(moved["task"]["number"], 3);
+        let titles: Vec<&str> = moved["open_tasks_now"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, ["Call the bank", "Write report", "Buy stamps", "Last", "לקנות חלב"]);
+        assert!(change(&mut d, "move_task", &json!({ "id": id, "to_number": 5 })).unwrap_err().contains("1 to 4"), "a task stays in its list");
         let edited = change(&mut d, "update_task", &json!({ "id": id, "notes": "urgent", "list": "Home" })).unwrap();
         assert_eq!(edited["task"]["list"], "Home");
         assert_eq!(edited["task"]["details"], "20 of them");
-        assert_eq!(edited["position"], 1);
+        assert_eq!(edited["task"]["number"], 4, "top of the second list, after the three open Work tasks");
 
         assert_eq!(change(&mut d, "set_current_task", &json!({ "id": id })).unwrap()["task"]["working_on_now"], true);
         assert_eq!(d.tasks.iter().filter(|t| t.working).count(), 1);
@@ -605,15 +700,17 @@ mod tests {
         assert_eq!(done["task"]["status"], "done");
         assert!(d.tasks.iter().all(|t| !t.working));
         assert!(change(&mut d, "set_current_task", &json!({ "id": id })).is_err());
-        assert_eq!(change(&mut d, "set_task_done", &json!({ "id": id, "done": false })).unwrap()["position"], 1);
+        assert_eq!(change(&mut d, "set_task_done", &json!({ "id": id, "done": false })).unwrap()["task"]["number"], 4);
         change(&mut d, "set_current_task", &json!({ "id": 1 })).unwrap();
         change(&mut d, "set_current_task", &json!({})).unwrap();
         assert!(d.tasks.iter().all(|t| !t.working));
 
         let before = d.tasks.len();
-        assert_eq!(change(&mut d, "delete_task", &json!({ "id": id })).unwrap()["deleted"]["title"], "Buy stamps");
+        let deleted = change(&mut d, "delete_task", &json!({ "id": id })).unwrap();
+        assert_eq!(deleted["deleted"]["title"], "Buy stamps");
+        assert!(deleted["deleted"].get("number").is_none());
         assert_eq!(d.tasks.len(), before - 1);
-        assert!(change(&mut d, "delete_task", &json!({ "id": id })).unwrap_err().contains("no task"));
+        assert!(change(&mut d, "delete_task", &json!({ "id": id })).unwrap_err().contains("no longer exists"));
 
         change(&mut d, "create_list", &json!({ "name": "Trips" })).unwrap();
         assert!(change(&mut d, "create_list", &json!({ "name": "trips" })).is_err());
@@ -621,6 +718,38 @@ mod tests {
         assert!(change(&mut d, "update_task", &json!({ "id": 1 })).is_err());
         assert!(change(&mut d, "update_task", &json!({ "id": 1, "title": "" })).is_err());
         assert!(change(&mut d, "add_task", &json!({ "title": "x", "list": "nope" })).is_err());
+        assert!(change(&mut d, "set_task_done", &json!({})).unwrap_err().contains("number"));
+    }
+
+    #[test]
+    fn a_number_means_the_task_the_agent_last_saw_under_it() {
+        let dir = std::env::temp_dir().join(format!("mytasks-mcp-numbers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(dir.clone());
+        store.save(&doc()).unwrap();
+        let server = Server::new(Store::new(dir.clone()), false);
+        let tool = |name: &str, args: Value| {
+            let reply = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } })).unwrap();
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap().to_string();
+            (reply["result"]["isError"] == true, serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)))
+        };
+        // The agent reads: 1 = Call the bank, 2 = Write report.
+        assert_eq!(tool("get_tasks", json!({})).1["lists"][0]["open"][1]["title"], "Write report");
+        // Meanwhile the user drags "Write report" to the top in the app.
+        let mut d = store.peek().unwrap();
+        d.ui.current = "l1".into();
+        d.move_open(1, 0);
+        store.save(&d).unwrap();
+        // "Finish number 2" still finishes Write report, and the reply carries the new numbers.
+        let (failed, done) = tool("set_task_done", json!({ "number": 2 }));
+        assert!(!failed);
+        assert_eq!(done["task"]["title"], "Write report");
+        assert_eq!(done["open_tasks_now"][0], json!({ "number": 1, "title": "Call the bank", "list": "Work" }));
+        // Numbers the agent has not seen come from the current order; unknown ones are refused.
+        assert_eq!(tool("update_task", json!({ "number": "#1", "notes": "n" })).1["task"]["title"], "Call the bank");
+        assert!(tool("delete_task", json!({ "number": 99 })).0);
+        assert!(tool("delete_task", json!({ "number": 0 })).0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

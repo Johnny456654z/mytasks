@@ -132,6 +132,7 @@ The agent gets these tools:
 | `delete_task` | Deletes a task. |
 | `create_list` | Creates a new list. |
 
+- **Numbers follow your order:** the agent sees your tasks as #1, #2, #3… from the top of the list, and the numbers shift when the order changes. A number it uses always means the task it last saw under it, even if you reordered in the meantime.
 - **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
 - **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
 - **Updates:** when `MyTasks.exe` is replaced by a newer build, open agent connections close by themselves within a few seconds, so no old build keeps running. Reconnect in your AI app to get the new one.

@@ -41,16 +41,7 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
-/// An update leaves the previous build beside the exe as `<name>.old.exe` while it is still
-/// running. Remove it once nothing uses it any more; if something does, the next start tries again.
-fn remove_old_copy() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(exe.with_extension("old.exe"));
-    }
-}
-
 fn main() {
-    remove_old_copy();
     // `MyTasks.exe --mcp` is the connection for AI agents (add `--read-only` to forbid
     // changes): no window, and it runs beside the app.
     if std::env::args().any(|a| a == "--mcp") {
