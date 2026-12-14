@@ -18,7 +18,7 @@ pub struct Task {
     pub notes: String,
     pub created: i64,
     pub done_at: Option<i64>,
-    /// "I'm working on this right now". At most one task carries it.
+    /// "I'm working on this right now". Any number of open tasks can carry it.
     pub working: bool,
 }
 
@@ -149,11 +149,11 @@ impl Doc {
         v
     }
 
-    /// Marks one task as the one being worked on right now (clearing any other), or
-    /// clears the mark when `on` is false.
+    /// Sets or clears the "working on it right now" mark of one task. Other tasks keep
+    /// theirs; a finished task cannot carry it.
     pub fn set_working(&mut self, id: u64, on: bool) {
-        for t in &mut self.tasks {
-            t.working = on && t.id == id && !t.done;
+        if let Some(t) = self.task_mut(id) {
+            t.working = on && !t.done;
         }
     }
 
@@ -367,16 +367,19 @@ mod tests {
     }
 
     #[test]
-    fn only_one_task_is_being_worked_on_and_finishing_it_clears_the_mark() {
+    fn several_tasks_can_be_worked_on_and_finishing_one_clears_its_mark() {
         let mut d = doc();
+        let marked = |d: &Doc| d.tasks.iter().filter(|t| t.working).map(|t| t.id).collect::<Vec<_>>();
         d.set_working(1, true);
         d.set_working(2, true);
-        assert_eq!(d.tasks.iter().filter(|t| t.working).map(|t| t.id).collect::<Vec<_>>(), [2]);
+        assert_eq!(marked(&d), [1, 2]);
         d.set_working(3, true);
-        assert!(d.tasks.iter().all(|t| !t.working), "a done task cannot be the current one");
+        assert_eq!(marked(&d), [1, 2], "a done task cannot be marked");
+        d.set_working(1, false);
+        assert_eq!(marked(&d), [2], "clearing one mark leaves the others");
         d.set_working(5, true);
         d.finish(5);
-        assert!(d.tasks.iter().all(|t| !t.working));
+        assert_eq!(marked(&d), [2]);
         assert!(d.tasks.iter().find(|t| t.id == 5).unwrap().done);
         let old: Task = serde_json::from_str(r#"{"id":1,"title":"x"}"#).unwrap();
         assert!(!old.working, "files written by older versions still load");

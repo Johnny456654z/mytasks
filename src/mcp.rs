@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "MyTasks is the user's personal to-do app. Use get_tasks to read their lists \
-(open tasks come in the user's own priority order, top first), get_current_task for the task they marked \
-as being worked on right now, and search_tasks to find tasks by text. Every task has a \"number\": its \
+(open tasks come in the user's own priority order, top first), get_current_task for the tasks they marked \
+as being worked on right now (there can be several), and search_tasks to find tasks by text. Every task has a \"number\": its \
 place in the user's order, so the top open task is 1, the next is 2, and so on; finished tasks come after the \
 open ones. Show tasks to the user with these numbers (#1, #2, #3) and pass them to the other tools. Numbers \
 shift when tasks are added, finished, moved or deleted; every change returns the current numbers. You can \
@@ -216,7 +216,7 @@ fn tools(read_only_connection: bool) -> Value {
         {
             "name": "get_current_task",
             "title": "Task being worked on now",
-            "description": "Returns the task the user marked as the one they are working on right now, or null when none is marked.",
+            "description": "Returns the tasks the user marked as being worked on right now. There can be several, or none.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only,
         },
@@ -284,8 +284,8 @@ fn tools(read_only_connection: bool) -> Value {
         {
             "name": "set_current_task",
             "title": "Set the task being worked on",
-            "description": "Marks one open task as the one the user is working on right now (only one task carries the mark). Call it without a number to clear the mark.",
-            "inputSchema": { "type": "object", "properties": { "number": number } },
+            "description": "Sets or clears the \"working on it right now\" mark of an open task. Several tasks can carry the mark at once, and marking one leaves the others as they are. With working=false it clears that task's mark; without a number it clears every mark.",
+            "inputSchema": { "type": "object", "properties": { "number": number, "working": { "type": "boolean", "description": "Default: true." } } },
             "annotations": edits,
         },
         {
@@ -412,14 +412,14 @@ fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
         }
         "set_current_task" => {
             if args.get("id").is_none_or(Value::is_null) {
-                doc.set_working(0, false);
-                return Ok(json!({ "ok": true, "working_on_now": Value::Null }));
+                doc.tasks.iter_mut().for_each(|t| t.working = false);
+                return Ok(json!({ "ok": true, "working_on_now": [] }));
             }
             let id = task_id()?;
             if doc.tasks.iter().any(|t| t.id == id && t.done) {
                 return Err("That task is already done. Reopen it first with set_task_done (done=false).".into());
             }
-            doc.set_working(id, true);
+            doc.set_working(id, args.get("working").and_then(Value::as_bool).unwrap_or(true));
             id
         }
         "move_task" => {
@@ -525,7 +525,11 @@ fn list_name<'a>(doc: &'a Doc, t: &Task) -> &'a str {
 }
 
 fn current(doc: &Doc) -> Value {
-    doc.tasks.iter().find(|t| t.working && !t.done).map_or(Value::Null, |t| describe(&numbers(doc), t, Some(list_name(doc, t))))
+    // In the order the tasks are numbered.
+    let n = numbers(doc);
+    let mut marked: Vec<&Task> = doc.tasks.iter().filter(|t| t.working && !t.done).collect();
+    marked.sort_by_key(|t| n.get(&t.id).copied());
+    marked.into_iter().map(|t| describe(&n, t, Some(list_name(doc, t)))).collect()
 }
 
 /// Task ids in the order agents count them: every list's open tasks in the user's order,
@@ -622,8 +626,9 @@ mod tests {
     #[test]
     fn get_tasks_keeps_the_users_order_and_marks_the_current_task() {
         let v = call(&doc(), "get_tasks", &Value::Null).unwrap();
-        assert_eq!(v["working_on_now"]["title"], "Call the bank");
-        assert_eq!(v["working_on_now"]["list"], "Work");
+        assert_eq!(v["working_on_now"].as_array().unwrap().len(), 1);
+        assert_eq!(v["working_on_now"][0]["title"], "Call the bank");
+        assert_eq!(v["working_on_now"][0]["list"], "Work");
         let work = &v["lists"][0];
         assert_eq!(work["open"][0]["title"], "Call the bank");
         assert_eq!(work["open"][0]["number"], 1);
@@ -695,14 +700,20 @@ mod tests {
         assert_eq!(edited["task"]["number"], 4, "top of the second list, after the three open Work tasks");
 
         assert_eq!(change(&mut d, "set_current_task", &json!({ "id": id })).unwrap()["task"]["working_on_now"], true);
-        assert_eq!(d.tasks.iter().filter(|t| t.working).count(), 1);
+        assert_eq!(d.tasks.iter().filter(|t| t.working).count(), 2, "the task marked before keeps its mark");
+        let both = call(&d, "get_current_task", &Value::Null).unwrap();
+        assert_eq!(both["working_on_now"].as_array().unwrap().len(), 2);
+        assert_eq!(both["working_on_now"][0]["title"], "Call the bank");
+        change(&mut d, "set_current_task", &json!({ "id": 2, "working": false })).unwrap();
+        assert_eq!(d.tasks.iter().filter(|t| t.working).map(|t| t.id).collect::<Vec<_>>(), [id]);
         let done = change(&mut d, "set_task_done", &json!({ "id": id })).unwrap();
         assert_eq!(done["task"]["status"], "done");
         assert!(d.tasks.iter().all(|t| !t.working));
         assert!(change(&mut d, "set_current_task", &json!({ "id": id })).is_err());
         assert_eq!(change(&mut d, "set_task_done", &json!({ "id": id, "done": false })).unwrap()["task"]["number"], 4);
         change(&mut d, "set_current_task", &json!({ "id": 1 })).unwrap();
-        change(&mut d, "set_current_task", &json!({})).unwrap();
+        change(&mut d, "set_current_task", &json!({ "id": 2 })).unwrap();
+        assert_eq!(change(&mut d, "set_current_task", &json!({})).unwrap()["working_on_now"], json!([]));
         assert!(d.tasks.iter().all(|t| !t.working));
 
         let before = d.tasks.len();

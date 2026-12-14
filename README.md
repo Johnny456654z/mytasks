@@ -54,7 +54,7 @@ One click marks a task done. It fades into a **Done** section, the progress bar 
 Each task has a "what needs to be done" field and optional notes. Click a task to open it; changes save by themselves.
 
 ### 🎯 Know what you are on
-Drag tasks into the order you want, and press **Start** on the one you are working on right now. It stays marked until you stop or finish it.
+Drag tasks into the order you want, and press **Start** on the tasks you are working on right now, as many as you like. Each stays marked until you stop or finish it.
 
 </td>
 <td width="50%" valign="top">
@@ -90,7 +90,7 @@ A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your li
 | <kbd>↑</kbd> <kbd>↓</kbd> | Select a task |
 | <kbd>Space</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Mark the selected task done |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Open the selected task |
-| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Mark the selected task as the one you are working on |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Mark or unmark the selected task as being worked on |
 | <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> | Move the selected task up or down (or drag it with the mouse) |
 | <kbd>Delete</kbd> | Delete the selected task |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
@@ -122,12 +122,12 @@ The agent gets these tools:
 | Tool | What it does |
 | :-- | :-- |
 | `get_tasks` | Reads every list with its open tasks (in your order) and finished tasks. Can be narrowed to one list, or to open / done only. |
-| `get_current_task` | Reads the task you marked as the one you are working on right now. |
+| `get_current_task` | Reads the tasks you marked as being worked on right now. |
 | `search_tasks` | Finds tasks whose title, details or notes contain some text. |
 | `add_task` | Adds a task to a list, at the top or the bottom. |
 | `update_task` | Changes a task's title, details or notes, or moves it to another list. |
 | `set_task_done` | Marks a task done, or reopens it. |
-| `set_current_task` | Sets or clears the "working on it" mark. |
+| `set_current_task` | Sets or clears a task's "working on it" mark. |
 | `move_task` | Moves a task to another position in its list. |
 | `delete_task` | Deletes a task. |
 | `create_list` | Creates a new list. |
