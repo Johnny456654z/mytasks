@@ -42,10 +42,11 @@ pub fn data_dir() -> PathBuf {
 }
 
 fn main() {
-    // `MyTasks.exe --mcp` is the read-only connection for AI agents: no window, and it
-    // runs beside the app.
+    // `MyTasks.exe --mcp` is the connection for AI agents (add `--read-only` to forbid
+    // changes): no window, and it runs beside the app.
     if std::env::args().any(|a| a == "--mcp") {
-        mcp::serve(store::Store::new(data_dir()));
+        let read_only = std::env::args().any(|a| a == "--read-only");
+        mcp::serve(&mcp::Server::new(store::Store::new(data_dir()), read_only));
         return;
     }
     // A second launch just brings the running window forward.

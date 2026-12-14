@@ -7,7 +7,7 @@
 ### Your to-do list, one hotkey away.
 
 A native Windows task manager that opens in a blink, sits quietly in the tray,<br>
-and ships as **a single 6.8 MB exe**. No installer, no account, no Electron.
+and ships as **a single 6.9 MB exe**. No installer, no account, no Electron.
 
 <br>
 
@@ -69,7 +69,7 @@ The interface is English, but your text follows its own direction. Hebrew and Ar
 Closing the window tucks it into the tray, where it uses about 2 MB of memory and no CPU.
 
 ### 🤖 Readable by your AI agent
-A built-in, read-only [MCP server](#-connect-an-ai-agent) lets an AI assistant read your lists and see what you are working on.
+A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your lists, see what you are working on, and add or update tasks for you.
 
 </td>
 </tr>
@@ -101,7 +101,7 @@ A built-in, read-only [MCP server](#-connect-an-ai-agent) lets an AI assistant r
 
 ## 🤖 Connect an AI agent
 
-MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks. It is **read-only**: an agent can look, but it cannot add, change or delete anything.
+MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
 
 1. Right-click the tray icon and choose **Copy AI agent setup (MCP)**.
 2. Paste it into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
@@ -117,15 +117,24 @@ MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) ser
 }
 ```
 
-The agent gets three tools:
+The agent gets these tools:
 
-| Tool | What it returns |
+| Tool | What it does |
 | :-- | :-- |
-| `get_tasks` | Every list with its open tasks (in your order) and finished tasks. Can be narrowed to one list, or to open / done only. |
-| `get_current_task` | The task you marked as the one you are working on right now. |
-| `search_tasks` | Tasks whose title, details or notes contain some text. |
+| `get_tasks` | Reads every list with its open tasks (in your order) and finished tasks. Can be narrowed to one list, or to open / done only. |
+| `get_current_task` | Reads the task you marked as the one you are working on right now. |
+| `search_tasks` | Finds tasks whose title, details or notes contain some text. |
+| `add_task` | Adds a task to a list, at the top or the bottom. |
+| `update_task` | Changes a task's title, details or notes, or moves it to another list. |
+| `set_task_done` | Marks a task done, or reopens it. |
+| `set_current_task` | Sets or clears the "working on it" mark. |
+| `move_task` | Moves a task to another position in its list. |
+| `delete_task` | Deletes a task. |
+| `create_list` | Creates a new list. |
 
-The server runs only while the AI app is using it, reads `tasks.json` on your PC, and opens no network connection.
+- **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
+- **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
+- The server runs only while the AI app is using it, works on `tasks.json` on your PC, and opens no network connection.
 
 <br>
 
@@ -135,7 +144,7 @@ MyTasks is drawn natively on the GPU. There is no browser engine inside it.
 
 | | MyTasks |
 | :-- | :-- |
-| 📦 Download | **6.8 MB**, one file |
+| 📦 Download | **6.9 MB**, one file |
 | ⏱ Window on screen | **~0.13 s** after launch |
 | 💤 Memory while in the tray | **~2 MB** |
 | 🖥 Memory with the window open | ~125 MB on the GPU, or **~28 MB** in low-memory mode |
@@ -212,7 +221,7 @@ cargo test
 | `src/app/view.rs` | Everything drawn on screen |
 | `src/app/platform.rs` | Tray icon, tray menu and global hotkey |
 | `src/store.rs` | Task model and atomic saving to `tasks.json` |
-| `src/mcp.rs` | The read-only MCP server for AI agents (`MyTasks.exe --mcp`) |
+| `src/mcp.rs` | The MCP server for AI agents (`MyTasks.exe --mcp`) |
 | `src/theme.rs` | Palette and widget styles |
 | `src/win.rs` | The few direct Windows calls: single instance, autostart, memory trim |
 | `vendor/` | Two patched [iced](https://github.com/iced-rs/iced) crates, see [`vendor/README.md`](vendor/README.md) |

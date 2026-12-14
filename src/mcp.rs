@@ -1,8 +1,10 @@
-//! Read-only connection for AI agents: `MyTasks.exe --mcp` speaks the Model Context
-//! Protocol over stdin / stdout (one JSON-RPC message per line) and answers questions
-//! about the lists. It reads tasks.json fresh for every call and never writes to it.
+//! Connection for AI agents: `MyTasks.exe --mcp` speaks the Model Context Protocol over
+//! stdin / stdout (one JSON-RPC message per line). An agent can read the lists and change
+//! them; with `--read-only` it can only read. tasks.json is read fresh for every call, and
+//! the running app notices what was changed.
 
-use crate::store::{Doc, Store, Task};
+use crate::store::{Doc, List, Store, Task, now};
+use std::cell::Cell;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
@@ -10,7 +12,24 @@ const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "MyTasks is the user's personal to-do app. Use get_tasks to read their lists \
 (open tasks come in the user's own priority order, top first), get_current_task for the task they marked \
-as being worked on right now, and search_tasks to find tasks by text. This connection is read-only.";
+as being worked on right now, and search_tasks to find tasks by text. Tasks are addressed by the numeric id \
+those tools return. You can also add, edit, complete, reorder and delete tasks: change only what the user \
+asked for, and confirm with them before deleting.";
+
+const READ_ONLY_NOTE: &str = " This connection is read-only: the tools that change tasks are not available.";
+
+pub struct Server {
+    store: Store,
+    read_only: bool,
+    /// Whether the file was already copied aside before this connection's first change.
+    backed_up: Cell<bool>,
+}
+
+impl Server {
+    pub fn new(store: Store, read_only: bool) -> Self {
+        Self { store, read_only, backed_up: Cell::new(false) }
+    }
+}
 
 /// The settings block an AI app needs to start this connection.
 pub fn setup_snippet() -> String {
@@ -20,7 +39,7 @@ pub fn setup_snippet() -> String {
 }
 
 /// Answers requests until the agent closes the connection.
-pub fn serve(store: Store) {
+pub fn serve(server: &Server) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -29,7 +48,7 @@ pub fn serve(store: Store) {
             continue;
         }
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => handle(&store, &msg),
+            Ok(msg) => handle(server, &msg),
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),
         };
         if let Some(reply) = reply
@@ -45,7 +64,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// One request in, one reply out. Notifications (no id) get no reply.
-fn handle(store: &Store, msg: &Value) -> Option<Value> {
+fn handle(server: &Server, msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -57,20 +76,33 @@ fn handle(store: &Store, msg: &Value) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "mytasks", "title": "MyTasks", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
+                "instructions": format!("{INSTRUCTIONS}{}", if server.read_only { READ_ONLY_NOTE } else { "" }),
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools() }),
+        "tools/list" => json!({ "tools": tools(server.read_only) }),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-            let (text, failed) = match store.peek() {
-                Ok(doc) => match call(&doc, name, &args) {
-                    Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
-                    Err(e) => (e, true),
-                },
-                Err(e) => (format!("Could not read the tasks file: {e}"), true),
+            let outcome = match server.store.peek() {
+                Ok(mut doc) if WRITERS.contains(&name) => {
+                    if server.read_only {
+                        Err("This connection is read-only, so tasks cannot be changed through it.".to_string())
+                    } else {
+                        change(&mut doc, name, &args).and_then(|v| {
+                            if !server.backed_up.replace(true) {
+                                server.store.backup_for_agent();
+                            }
+                            server.store.save(&doc).map(|()| v).map_err(|e| format!("Could not save the tasks file: {e}"))
+                        })
+                    }
+                }
+                Ok(doc) => call(&doc, name, &args),
+                Err(e) => Err(format!("Could not read the tasks file: {e}")),
+            };
+            let (text, failed) = match outcome {
+                Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
+                Err(e) => (e, true),
             };
             json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
         }
@@ -79,9 +111,15 @@ fn handle(store: &Store, msg: &Value) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-fn tools() -> Value {
+/// The tools that change tasks.
+const WRITERS: [&str; 7] = ["add_task", "update_task", "set_task_done", "set_current_task", "move_task", "delete_task", "create_list"];
+
+fn tools(read_only_connection: bool) -> Value {
     let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
-    json!([
+    let edits = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
+    let deletes = json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false });
+    let id = json!({ "type": "integer", "description": "The task's id, as returned by get_tasks or search_tasks." });
+    let mut all = json!([
         {
             "name": "get_tasks",
             "title": "Read tasks",
@@ -113,7 +151,234 @@ fn tools() -> Value {
             },
             "annotations": read_only,
         }
-    ])
+    ]);
+    if read_only_connection {
+        return all;
+    }
+    let writers = json!([
+        {
+            "name": "add_task",
+            "title": "Add a task",
+            "description": "Adds a new open task. It goes to the top of the list unless position is \"bottom\". Without a list it goes to the list the user currently has open.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Short name of the task." },
+                    "details": { "type": "string", "description": "What needs to be done (optional)." },
+                    "notes": { "type": "string", "description": "Extra notes (optional)." },
+                    "list": { "type": "string", "description": "Name of the list to add to (optional)." },
+                    "position": { "type": "string", "enum": ["top", "bottom"], "description": "Default: top." }
+                },
+                "required": ["title"]
+            },
+            "annotations": edits,
+        },
+        {
+            "name": "update_task",
+            "title": "Edit a task",
+            "description": "Changes a task's title, details or notes, or moves it to another list. Only the fields given are changed; a given field replaces the old text completely.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": id,
+                    "title": { "type": "string" },
+                    "details": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "list": { "type": "string", "description": "Name of the list to move the task to." }
+                },
+                "required": ["id"]
+            },
+            "annotations": edits,
+        },
+        {
+            "name": "set_task_done",
+            "title": "Mark a task done or open",
+            "description": "Marks a task as done, or with done=false moves a finished task back to the top of its list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": id, "done": { "type": "boolean", "description": "Default: true." } },
+                "required": ["id"]
+            },
+            "annotations": edits,
+        },
+        {
+            "name": "set_current_task",
+            "title": "Set the task being worked on",
+            "description": "Marks one open task as the one the user is working on right now (only one task carries the mark). Call it without an id to clear the mark.",
+            "inputSchema": { "type": "object", "properties": { "id": id } },
+            "annotations": edits,
+        },
+        {
+            "name": "move_task",
+            "title": "Reorder a task",
+            "description": "Moves an open task to another position among the open tasks of its list. Position 1 is the top.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": id, "position": { "type": "integer", "minimum": 1 } },
+                "required": ["id", "position"]
+            },
+            "annotations": edits,
+        },
+        {
+            "name": "delete_task",
+            "title": "Delete a task",
+            "description": "Deletes a task for good. Ask the user before deleting unless they clearly asked for it; to merely finish a task use set_task_done.",
+            "inputSchema": { "type": "object", "properties": { "id": id }, "required": ["id"] },
+            "annotations": deletes,
+        },
+        {
+            "name": "create_list",
+            "title": "Create a list",
+            "description": "Creates a new, empty task list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            },
+            "annotations": edits,
+        }
+    ]);
+    if let (Some(all), Value::Array(writers)) = (all.as_array_mut(), writers) {
+        all.extend(writers);
+    }
+    all
+}
+
+/// Applies one of the `WRITERS` tools to the document. The caller saves it on success.
+fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let filled = |key: &str| text(key).map(str::trim).filter(|s| !s.is_empty());
+    let task_id = || {
+        let v = args.get("id").filter(|v| !v.is_null()).ok_or("Give the task's \"id\".")?;
+        let id = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or("The \"id\" must be a whole number.")?;
+        if doc.tasks.iter().any(|t| t.id == id) { Ok(id) } else { Err(format!("There is no task with id {id}. Use get_tasks to see the ids.")) }
+    };
+    let list_id = |doc: &Doc, name: &str| {
+        doc.lists.iter().find(|l| l.name.to_lowercase() == name.to_lowercase()).map(|l| l.id.clone()).ok_or_else(|| {
+            let names: Vec<&str> = doc.lists.iter().map(|l| l.name.as_str()).collect();
+            format!("No list named \"{name}\". The lists are: {}", names.join(", "))
+        })
+    };
+    let id = match name {
+        "add_task" => {
+            let title = filled("title").ok_or("Give the task a \"title\".")?.to_string();
+            let list = match filled("list") {
+                Some(name) => list_id(doc, name)?,
+                None => doc.ui.current.clone(),
+            };
+            let top = match filled("position").unwrap_or("top") {
+                "top" => true,
+                "bottom" => false,
+                other => return Err(format!("Unknown position \"{other}\". Use top or bottom.")),
+            };
+            let task = Task {
+                id: doc.next_task_id(),
+                order: doc.edge_order(&list, top),
+                list,
+                title,
+                details: text("details").unwrap_or("").trim().to_string(),
+                notes: text("notes").unwrap_or("").trim().to_string(),
+                created: now(),
+                ..Task::default()
+            };
+            let id = task.id;
+            doc.tasks.push(task);
+            id
+        }
+        "update_task" => {
+            let id = task_id()?;
+            if ["title", "details", "notes", "list"].iter().all(|k| text(k).is_none()) {
+                return Err("Give at least one of: title, details, notes, list.".into());
+            }
+            if text("title").is_some() && filled("title").is_none() {
+                return Err("The title cannot be empty.".into());
+            }
+            let moved = match filled("list") {
+                Some(name) => Some(list_id(doc, name)?),
+                None => None,
+            };
+            let order = moved.as_ref().map(|l| doc.edge_order(l, true));
+            let t = doc.task_mut(id).ok_or("The task is gone.")?;
+            if let Some(v) = filled("title") {
+                t.title = v.to_string();
+            }
+            if let Some(v) = text("details") {
+                t.details = v.trim().to_string();
+            }
+            if let Some(v) = text("notes") {
+                t.notes = v.trim().to_string();
+            }
+            if let (Some(list), Some(order)) = (moved, order)
+                && t.list != list
+            {
+                t.list = list;
+                t.order = order;
+            }
+            id
+        }
+        "set_task_done" => {
+            let id = task_id()?;
+            if args.get("done").and_then(Value::as_bool).unwrap_or(true) {
+                doc.finish(id);
+            } else if let Some(list) = doc.tasks.iter().find(|t| t.id == id && t.done).map(|t| t.list.clone()) {
+                let order = doc.edge_order(&list, true);
+                if let Some(t) = doc.task_mut(id) {
+                    t.done = false;
+                    t.done_at = None;
+                    t.order = order;
+                }
+            }
+            id
+        }
+        "set_current_task" => {
+            if args.get("id").is_none_or(Value::is_null) {
+                doc.set_working(0, false);
+                return Ok(json!({ "ok": true, "working_on_now": Value::Null }));
+            }
+            let id = task_id()?;
+            if doc.tasks.iter().any(|t| t.id == id && t.done) {
+                return Err("That task is already done. Reopen it first with set_task_done (done=false).".into());
+            }
+            doc.set_working(id, true);
+            id
+        }
+        "move_task" => {
+            let id = task_id()?;
+            let position = args.get("position").and_then(Value::as_u64).filter(|p| *p >= 1).ok_or("Give a \"position\" of 1 or more (1 is the top).")?;
+            let Some(list) = doc.tasks.iter().find(|t| t.id == id && !t.done).map(|t| t.list.clone()) else {
+                return Err("Only open tasks have a position.".into());
+            };
+            // `move_open` works on the list on screen; point it at the task's list for a moment.
+            let shown = std::mem::replace(&mut doc.ui.current, list);
+            doc.move_open(id, position as usize - 1);
+            doc.ui.current = shown;
+            id
+        }
+        "delete_task" => {
+            let id = task_id()?;
+            let i = doc.tasks.iter().position(|t| t.id == id).ok_or("The task is gone.")?;
+            let list = list_name(doc, &doc.tasks[i]).to_string();
+            let gone = doc.tasks.remove(i);
+            return Ok(json!({ "ok": true, "deleted": describe(&gone, Some(&list)) }));
+        }
+        "create_list" => {
+            let name = filled("name").ok_or("Give the list a \"name\".")?;
+            if doc.lists.iter().any(|l| l.name.to_lowercase() == name.to_lowercase()) {
+                return Err(format!("There is already a list named \"{name}\"."));
+            }
+            let id = doc.next_list_id();
+            doc.lists.push(List { id, name: name.to_string() });
+            return Ok(json!({ "ok": true, "list": name }));
+        }
+        _ => return Err(format!("Unknown tool \"{name}\".")),
+    };
+    let t = doc.tasks.iter().find(|t| t.id == id).ok_or("The task is gone.")?;
+    let mut v = json!({ "ok": true, "task": describe(t, Some(list_name(doc, t))) });
+    if !t.done {
+        let (open, _) = split(doc, &t.list);
+        v["position"] = json!(open.iter().position(|x| x.id == id).map_or(0, |p| p + 1));
+    }
+    Ok(v)
 }
 
 fn call(doc: &Doc, name: &str, args: &Value) -> Result<Value, String> {
@@ -270,16 +535,76 @@ mod tests {
 
     #[test]
     fn the_protocol_handshake_and_notifications() {
-        let store = Store::new(std::env::temp_dir().join("mytasks-mcp-test-missing"));
+        let store = Server::new(Store::new(std::env::temp_dir().join("mytasks-mcp-test-missing")), true);
         let init = handle(&store, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } })).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(init["result"]["serverInfo"]["name"], "mytasks");
         assert!(handle(&store, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
         let list = handle(&store, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).unwrap();
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(tools(false).as_array().unwrap().len(), 3 + WRITERS.len());
         let unknown = handle(&store, &json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
         let call = handle(&store, &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "get_current_task" } })).unwrap();
         assert_eq!(call["result"]["isError"], false);
+        let write = handle(&store, &json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "add_task", "arguments": { "title": "x" } } })).unwrap();
+        assert_eq!(write["result"]["isError"], true, "a read-only connection refuses changes");
+    }
+
+    #[test]
+    fn an_agent_can_add_edit_reorder_finish_and_delete() {
+        let mut d = doc();
+        let added = change(&mut d, "add_task", &json!({ "title": " Buy stamps ", "list": "work", "details": "20 of them" })).unwrap();
+        assert_eq!(added["task"]["title"], "Buy stamps");
+        assert_eq!(added["position"], 1);
+        let id = added["task"]["id"].as_u64().unwrap();
+        assert_eq!(change(&mut d, "add_task", &json!({ "title": "Last", "list": "Work", "position": "bottom" })).unwrap()["position"], 4);
+        assert_eq!(d.ui.current, "l1", "the list on screen is left alone");
+
+        let moved = change(&mut d, "move_task", &json!({ "id": id, "position": 3 })).unwrap();
+        assert_eq!(moved["position"], 3);
+        let edited = change(&mut d, "update_task", &json!({ "id": id, "notes": "urgent", "list": "Home" })).unwrap();
+        assert_eq!(edited["task"]["list"], "Home");
+        assert_eq!(edited["task"]["details"], "20 of them");
+        assert_eq!(edited["position"], 1);
+
+        assert_eq!(change(&mut d, "set_current_task", &json!({ "id": id })).unwrap()["task"]["working_on_now"], true);
+        assert_eq!(d.tasks.iter().filter(|t| t.working).count(), 1);
+        let done = change(&mut d, "set_task_done", &json!({ "id": id })).unwrap();
+        assert_eq!(done["task"]["status"], "done");
+        assert!(d.tasks.iter().all(|t| !t.working));
+        assert!(change(&mut d, "set_current_task", &json!({ "id": id })).is_err());
+        assert_eq!(change(&mut d, "set_task_done", &json!({ "id": id, "done": false })).unwrap()["position"], 1);
+        change(&mut d, "set_current_task", &json!({ "id": 1 })).unwrap();
+        change(&mut d, "set_current_task", &json!({})).unwrap();
+        assert!(d.tasks.iter().all(|t| !t.working));
+
+        let before = d.tasks.len();
+        assert_eq!(change(&mut d, "delete_task", &json!({ "id": id })).unwrap()["deleted"]["title"], "Buy stamps");
+        assert_eq!(d.tasks.len(), before - 1);
+        assert!(change(&mut d, "delete_task", &json!({ "id": id })).unwrap_err().contains("no task"));
+
+        change(&mut d, "create_list", &json!({ "name": "Trips" })).unwrap();
+        assert!(change(&mut d, "create_list", &json!({ "name": "trips" })).is_err());
+        assert!(change(&mut d, "add_task", &json!({ "title": "  " })).is_err());
+        assert!(change(&mut d, "update_task", &json!({ "id": 1 })).is_err());
+        assert!(change(&mut d, "update_task", &json!({ "id": 1, "title": "" })).is_err());
+        assert!(change(&mut d, "add_task", &json!({ "title": "x", "list": "nope" })).is_err());
+    }
+
+    #[test]
+    fn changes_are_saved_and_the_file_is_copied_aside_first() {
+        let dir = std::env::temp_dir().join(format!("mytasks-mcp-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Store::new(dir.clone()).save(&doc()).unwrap();
+        let server = Server::new(Store::new(dir.clone()), false);
+        let reply = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "add_task", "arguments": { "title": "From the agent" } } })).unwrap();
+        assert_eq!(reply["result"]["isError"], false);
+        let saved = Store::new(dir.clone()).peek().unwrap();
+        assert_eq!(saved.tasks.len(), 5);
+        assert!(saved.tasks.iter().any(|t| t.title == "From the agent"));
+        let before: Doc = serde_json::from_slice(&std::fs::read(dir.join("tasks.json.before-agent.bak")).unwrap()).unwrap();
+        assert_eq!(before.tasks.len(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

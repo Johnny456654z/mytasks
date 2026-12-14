@@ -110,6 +110,9 @@ pub struct App {
     toast: Option<Toast>,
     toast_gen: u64,
     dirty: bool,
+    /// The tasks file as this app last read or wrote it. When the file on disk differs,
+    /// another program (an AI agent) changed it and the app loads that.
+    seen: Option<(std::time::SystemTime, u64)>,
     save_gen: u64,
     undo: Option<Undo>,
     help: bool,
@@ -166,6 +169,8 @@ pub enum Message {
     PointerDown,
     PointerUp,
     PointerAt(iced::Point),
+    /// The tasks file was written, possibly by another program.
+    FileChanged,
     Hotkey,
     TrayClick,
     Menu(String),
@@ -215,7 +220,9 @@ impl App {
         let hotkeys = GlobalHotKeyManager::new().ok();
         let hotkey_label = hotkeys.as_ref().and_then(platform::register_hotkey).unwrap_or("");
         let tray = platform::build_tray(hotkey_label, doc.ui.lite);
+        let seen = store.signature();
         let mut app = Self {
+            seen,
             store,
             doc,
             add_text: String::new(),
@@ -264,6 +271,48 @@ impl App {
         if let Err(e) = self.store.save(&self.doc) {
             self.toast = Some(Toast { text: format!("Saving failed: {e}"), undo: false, error: true });
         }
+        self.seen = self.store.signature();
+    }
+
+    /// Loads the tasks file again when another program (an AI agent) changed it, so the
+    /// app shows the change and never saves over it. Returns whether it did.
+    fn sync_external(&mut self) -> bool {
+        let now = self.store.signature();
+        if now == self.seen {
+            return false;
+        }
+        // A file caught mid-write or unreadable is left for the next look.
+        let Ok(mut doc) = self.store.peek() else { return false };
+        self.seen = now;
+        // Which list is on screen, and the app's own settings, stay as they are here.
+        let ui = self.doc.ui.clone();
+        doc.ui = ui;
+        doc.normalize();
+        self.doc = doc;
+        let exists = |id: u64| self.doc.tasks.iter().any(|t| t.id == id);
+        self.completing.retain(|(id, _)| exists(*id));
+        self.selected = self.selected.filter(|id| exists(*id));
+        self.drag = None;
+        self.hover = None;
+        match self.expanded.as_ref().map(|e| (e.id, e.notes_open)) {
+            // Text being typed right now wins over what was on disk for that task.
+            Some((id, _)) if exists(id) && self.dirty => {
+                if let (Some(e), Some(t)) = (self.expanded.as_ref(), self.doc.tasks.iter_mut().find(|t| t.id == id)) {
+                    t.title = e.title.clone();
+                    t.details = editor_text(&e.details);
+                    t.notes = editor_text(&e.notes);
+                }
+            }
+            Some((id, notes_open)) if exists(id) => {
+                self.open_editor(id);
+                if let Some(e) = self.expanded.as_mut() {
+                    e.notes_open |= notes_open;
+                }
+            }
+            Some(_) => self.expanded = None,
+            None => {}
+        }
+        true
     }
 
     fn target_progress(&self) -> f32 {
@@ -484,6 +533,15 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Cmd<Message> {
+        // Before anything is changed or saved, pick up what an AI agent wrote meanwhile.
+        if self.sync_external() {
+            let note = self.show_toast("Your tasks were updated from outside the app", false);
+            return Cmd::batch([note, self.handle(message)]);
+        }
+        self.handle(message)
+    }
+
+    fn handle(&mut self, message: Message) -> Cmd<Message> {
         #[cfg(feature = "devshot")]
         if let Some(path) = std::env::var_os("MYTASKS_DRAG_LOG") {
             use std::io::Write;
@@ -875,7 +933,8 @@ impl App {
                     return operation::focus(Id::new(ADD_INPUT));
                 }
             }
-            Message::Noop => {}
+            // Handled in `update`, before every message.
+            Message::Noop | Message::FileChanged => {}
             Message::TrimMemory => {
                 if !self.visible {
                     win::trim_memory();

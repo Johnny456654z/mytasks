@@ -79,6 +79,21 @@ pub(super) fn events() -> impl iced::futures::Stream<Item = Message> {
                 s(Message::TrayClick);
             }
         }));
+        // Watches the tasks file so changes made by an AI agent show up while the app is
+        // open. One file-status call a second; the app decides whether the change is its own.
+        let s = send.clone();
+        std::thread::spawn(move || {
+            let store = crate::store::Store::new(crate::data_dir());
+            let mut last = store.signature();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let now = store.signature();
+                if now != last {
+                    last = now;
+                    s(Message::FileChanged);
+                }
+            }
+        });
         let s = send;
         MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| s(Message::Menu(e.id.0.clone())))));
         iced::futures::future::pending::<()>().await;

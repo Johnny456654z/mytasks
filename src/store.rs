@@ -185,6 +185,12 @@ impl Doc {
         true
     }
 
+    /// Order value that puts a task above (`top`) or below every open task of `list`.
+    pub fn edge_order(&self, list: &str, top: bool) -> i64 {
+        let orders = self.tasks.iter().filter(|t| t.list == list && !t.done).map(|t| t.order);
+        if top { orders.min().map_or(0, |o| o - 1) } else { orders.max().map_or(0, |o| o + 1) }
+    }
+
     /// Order value that puts a task at the top of the current open list.
     pub fn top_order(&self) -> i64 {
         self.open_tasks().first().map_or(0, |t| t.order - 1)
@@ -249,9 +255,25 @@ impl Store {
         &self.path
     }
 
+    /// Identifies the file's current contents cheaply (time written and size), so a change
+    /// made by another program, such as an AI agent, can be noticed.
+    pub fn signature(&self) -> Option<(SystemTime, u64)> {
+        let meta = std::fs::metadata(&self.path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Copies the file aside once, before an agent's first change, so that change can be
+    /// taken back by hand.
+    pub fn backup_for_agent(&self) {
+        if self.path.exists() {
+            let _ = std::fs::copy(&self.path, self.path.with_extension("json.before-agent.bak"));
+        }
+    }
+
     pub fn save(&self, doc: &Doc) -> io::Result<()> {
         let json = serde_json::to_string_pretty(doc).map_err(io::Error::other)?;
-        let tmp = self.path.with_extension("json.tmp");
+        // The app and an agent connection may save at the same moment: one temp file each.
+        let tmp = self.path.with_extension(format!("json.{}.tmp", std::process::id()));
         std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, &self.path)
     }
