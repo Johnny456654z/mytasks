@@ -6,7 +6,7 @@ use crate::win;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use iced::event::{self, Event};
-use iced::{keyboard, window};
+use iced::{keyboard, mouse, window};
 use std::sync::{Arc, Mutex};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -15,6 +15,7 @@ pub(super) const MENU_OPEN: &str = "open";
 pub(super) const MENU_AUTOSTART: &str = "autostart";
 pub(super) const MENU_LITE: &str = "lite";
 pub(super) const MENU_QUIT: &str = "quit";
+pub(super) const MENU_AGENT: &str = "agent";
 
 /// The tray icon and the menu items whose check marks the app reads.
 /// Dropping it removes the icon.
@@ -40,9 +41,10 @@ pub(super) fn build_tray(hotkey: &str, lite: bool) -> Tray {
     let open = MenuItem::with_id(MENU_OPEN, open_label, true, None);
     let autostart = CheckMenuItem::with_id(MENU_AUTOSTART, "Start with Windows", true, win::autostart_enabled(), None);
     let lite = CheckMenuItem::with_id(MENU_LITE, "Low-memory mode", true, lite, None);
+    let agent = MenuItem::with_id(MENU_AGENT, "Copy AI agent setup (MCP)", true, None);
     let quit = MenuItem::with_id(MENU_QUIT, "Quit", true, None);
     let menu = Menu::new();
-    let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &autostart, &lite, &PredefinedMenuItem::separator(), &quit]);
+    let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &autostart, &lite, &agent, &PredefinedMenuItem::separator(), &quit]);
     let icon = tray_icon::Icon::from_rgba(crate::icon::rgba(32), 32, 32).ok().and_then(|icon| {
         TrayIconBuilder::new()
             .with_tooltip(TITLE)
@@ -90,6 +92,16 @@ pub(super) fn on_event(event: Event, status: event::Status, _: window::Id) -> Op
         }
         Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
         Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::PointerDown),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::PointerUp),
+        _ => None,
+    }
+}
+
+/// Cursor positions, listened to only while a task is being dragged.
+pub(super) fn on_pointer_move(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerAt(position)),
         _ => None,
     }
 }

@@ -33,6 +33,9 @@ impl App {
         if self.confirm_delete {
             layers.push(self.confirm_delete_layer());
         }
+        if let Some(ghost) = self.drag_ghost() {
+            layers.push(ghost);
+        }
         layers.push(resize_edges());
         stack(layers).width(Fill).height(Fill).into()
     }
@@ -202,6 +205,45 @@ impl App {
         hint_tip(b, if t.done { "Move back to the list" } else { "Mark as done" })
     }
 
+    /// The name of the task being dragged, carried next to the cursor.
+    fn drag_ghost(&self) -> Option<Element<'_, Message>> {
+        let d = self.drag.as_ref().filter(|d| d.active)?;
+        let t = self.doc.tasks.iter().find(|t| t.id == d.id)?;
+        let name = if t.title.trim().is_empty() { "Untitled".to_string() } else { short(&t.title, 42) };
+        let pill = container(text(name).size(12.5).font(SEMIBOLD)).padding([6, 12]).style(theme::tip);
+        Some(
+            container(pill)
+                .width(Fill)
+                .height(Fill)
+                .padding(Padding { top: (d.at.y + 14.0).max(0.0), left: (d.at.x + 14.0).max(0.0), ..Padding::ZERO })
+                .into(),
+        )
+    }
+
+    /// An open task at position `i`: it can be picked up and dragged to another position.
+    fn open_row<'a>(&'a self, i: usize, t: &'a Task) -> Element<'a, Message> {
+        let row = self.task_row(t);
+        if self.expanded.as_ref().is_some_and(|e| e.id == t.id) {
+            return row;
+        }
+        // While dragging, a bar on the hovered row's edge shows where the task will land.
+        let from = self.drag.as_ref().filter(|d| d.active).and_then(|d| self.doc.open_tasks().iter().position(|x| x.id == d.id));
+        let edge = match (from, self.hover) {
+            (Some(from), Some(to)) if to == i && to < from => Some(Vertical::Top),
+            (Some(from), Some(to)) if to == i && to > from => Some(Vertical::Bottom),
+            _ => None,
+        };
+        let bar: Element<'_, Message> = match edge {
+            Some(at) => container(container(space().height(3)).height(3).width(Fill).style(theme::drop_bar))
+                .width(Fill)
+                .height(Fill)
+                .align_y(at)
+                .into(),
+            None => space().into(),
+        };
+        mouse_area(stack![row, bar]).on_enter(Message::HoverRow(i)).on_exit(Message::LeaveRow(i)).into()
+    }
+
     fn task_row<'a>(&'a self, t: &'a Task) -> Element<'a, Message> {
         let (fill, fade, struck) = match self.completing.iter().find(|(id, _)| *id == t.id) {
             Some((_, at)) => {
@@ -221,6 +263,8 @@ impl App {
         if let Some(e) = self.expanded.as_ref().filter(|e| e.id == t.id) {
             return self.editor_card(t, e, fill);
         }
+        // The task being dragged stays in place, dimmed, until it is dropped.
+        let fade = if self.drag.as_ref().is_some_and(|d| d.active && d.id == t.id) { fade * 0.35 } else { fade };
         let flash = match self.flash {
             Some((id, at)) if id == t.id => 1.0 - ease_out(at.elapsed().as_secs_f32() / FLASH.as_secs_f32()),
             _ => 0.0,
@@ -252,9 +296,22 @@ impl App {
             }
             lines = lines.push(meta);
         }
-        let content = row![container(self.check_button(t, fill, fade)).padding([1, 0]), lines]
+        let mut content = row![container(self.check_button(t, fill, fade)).padding([1, 0]), lines]
             .spacing(14)
             .align_y(Vertical::Center);
+        if !struck {
+            // The "I'm working on this now" marker: a quiet button until it is switched on.
+            let (label, tip) = if t.working {
+                (text("● Working on it").size(11).font(SEMIBOLD), "Click when you stop working on it")
+            } else {
+                (text("Start").size(10.5), "I'm working on this now")
+            };
+            let mark = button(label)
+                .padding(if t.working { [3, 10] } else { [3, 9] })
+                .on_press(Message::Working(t.id))
+                .style(theme::chip(t.working));
+            content = content.push(hint_tip(mark, tip));
+        }
         button(content)
             .width(Fill)
             .padding([9, 12])
@@ -343,8 +400,8 @@ impl App {
         let open = self.doc.open_tasks();
         let done = self.doc.done_tasks();
         let mut col = column![].spacing(6).padding(Padding { top: 0.0, right: PAD, bottom: 16.0, left: PAD });
-        for t in &open {
-            col = col.push(self.task_row(t));
+        for (i, t) in open.iter().enumerate() {
+            col = col.push(self.open_row(i, t));
         }
         if open.is_empty() {
             let (head, sub) = if done.is_empty() {
@@ -446,7 +503,10 @@ impl App {
             step("+", VIOLET, "Add a task", "Type the task name and press Enter, type what needs to be done (optional) and press Enter again.".into()),
             step("✓", MINT, "Mark as done", "Click the circle on the left of a task. It moves down to the Done section, and you can undo that or move it back.".into()),
             step("✎", PINK, "Details and notes", "Click a task to open it, change its name or details and add notes. Everything saves by itself. Click it again to close.".into()),
+            step("●", CYAN, "Working on it", "Click Start on a task to mark it as the one you are working on right now. Click the mark again when you stop.".into()),
+            step("↑", VIOLET, "Change the order", "Drag a task up or down and let go where it should sit. Alt+↑ and Alt+↓ move the selected task.".into()),
             step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Double-click a list name to rename it; Delete list sits next to the name.".into()),
+            step("✦", PINK, "AI agents", "Right-click the icon next to the clock and choose Copy AI agent setup (MCP), then paste it into your AI app's MCP settings. The agent can read your lists; it cannot change them.".into()),
             step("⚡", INDIGO, "Quick access", if hk.is_empty() {
                 "The icon next to the clock opens the app. The ✕ button only hides it there. To quit completely, right-click that icon.".to_string()
             } else {

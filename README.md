@@ -19,7 +19,7 @@ and ships as **a single 6.8 MB exe**. No installer, no account, no Electron.
 [![Rust](https://img.shields.io/badge/built_with-Rust-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![License](https://img.shields.io/github/license/Johnny456654z/mytasks?color=34d399)](LICENSE)
 
-[Download](#-download) · [Features](#-features) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [Performance](#-performance) · [FAQ](#-faq) · [Build from source](#%EF%B8%8F-build-from-source)
+[Download](#-download) · [Features](#-features) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [AI agents](#-connect-an-ai-agent) · [Performance](#-performance) · [FAQ](#-faq) · [Build from source](#%EF%B8%8F-build-from-source)
 
 </div>
 
@@ -53,6 +53,9 @@ One click marks a task done. It fades into a **Done** section, the progress bar 
 ### 📝 Room for the details
 Each task has a "what needs to be done" field and optional notes. Click a task to open it; changes save by themselves.
 
+### 🎯 Know what you are on
+Drag tasks into the order you want, and press **Start** on the one you are working on right now. It stays marked until you stop or finish it.
+
 </td>
 <td width="50%" valign="top">
 
@@ -64,6 +67,9 @@ The interface is English, but your text follows its own direction. Hebrew and Ar
 
 ### 🪶 Stays out of the way
 Closing the window tucks it into the tray, where it uses about 2 MB of memory and no CPU.
+
+### 🤖 Readable by your AI agent
+A built-in, read-only [MCP server](#-connect-an-ai-agent) lets an AI assistant read your lists and see what you are working on.
 
 </td>
 </tr>
@@ -84,10 +90,42 @@ Closing the window tucks it into the tray, where it uses about 2 MB of memory an
 | <kbd>↑</kbd> <kbd>↓</kbd> | Select a task |
 | <kbd>Space</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Mark the selected task done |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Open the selected task |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Mark the selected task as the one you are working on |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> | Move the selected task up or down (or drag it with the mouse) |
 | <kbd>Delete</kbd> | Delete the selected task |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | Jump to the new-task box |
 | <kbd>Esc</kbd> | Close what is open, then hide the window |
+
+<br>
+
+## 🤖 Connect an AI agent
+
+MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks. It is **read-only**: an agent can look, but it cannot add, change or delete anything.
+
+1. Right-click the tray icon and choose **Copy AI agent setup (MCP)**.
+2. Paste it into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
+
+```json
+{
+  "mcpServers": {
+    "mytasks": {
+      "command": "C:\\Users\\you\\Desktop\\MyTasks.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The agent gets three tools:
+
+| Tool | What it returns |
+| :-- | :-- |
+| `get_tasks` | Every list with its open tasks (in your order) and finished tasks. Can be narrowed to one list, or to open / done only. |
+| `get_current_task` | The task you marked as the one you are working on right now. |
+| `search_tasks` | Tasks whose title, details or notes contain some text. |
+
+The server runs only while the AI app is using it, reads `tasks.json` on your PC, and opens no network connection.
 
 <br>
 
@@ -174,6 +212,7 @@ cargo test
 | `src/app/view.rs` | Everything drawn on screen |
 | `src/app/platform.rs` | Tray icon, tray menu and global hotkey |
 | `src/store.rs` | Task model and atomic saving to `tasks.json` |
+| `src/mcp.rs` | The read-only MCP server for AI agents (`MyTasks.exe --mcp`) |
 | `src/theme.rs` | Palette and widget styles |
 | `src/win.rs` | The few direct Windows calls: single instance, autostart, memory trim |
 | `vendor/` | Two patched [iced](https://github.com/iced-rs/iced) crates, see [`vendor/README.md`](vendor/README.md) |

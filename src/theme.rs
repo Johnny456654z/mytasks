@@ -244,6 +244,11 @@ pub fn row_body(selected: bool, fade: f32, flash: f32) -> impl Fn(&Theme, button
     }
 }
 
+/// The bar that shows where a dragged task will land.
+pub fn drop_bar(_: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(CYAN)), border: Border { radius: 2.0.into(), ..Border::default() }, ..container::Style::default() }
+}
+
 /// The add-task card. Lights up once there is a name to add.
 pub fn composer(ready: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {

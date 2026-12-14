@@ -2,6 +2,7 @@
 
 mod app;
 mod icon;
+mod mcp;
 mod store;
 mod theme;
 mod win;
@@ -41,6 +42,12 @@ pub fn data_dir() -> PathBuf {
 }
 
 fn main() {
+    // `MyTasks.exe --mcp` is the read-only connection for AI agents: no window, and it
+    // runs beside the app.
+    if std::env::args().any(|a| a == "--mcp") {
+        mcp::serve(store::Store::new(data_dir()));
+        return;
+    }
     // A second launch just brings the running window forward.
     // Dev builds (feature "devshot") may run beside the real app for testing.
     if !cfg!(feature = "devshot") && win::another_instance_running() {

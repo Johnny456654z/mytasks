@@ -10,7 +10,7 @@ use global_hotkey::GlobalHotKeyManager;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Subscription, Task as Cmd, event, window};
-use platform::{MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
+use platform::{MENU_AGENT, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
 use std::time::{Duration, Instant};
 
 pub const TITLE: &str = "MyTasks";
@@ -34,6 +34,12 @@ const TRIM_AFTER: Duration = Duration::from_millis(1500);
 const SCROLL_STEP: f32 = 80.0;
 /// How quickly the list closes the distance to its target (per second; higher is snappier).
 const SCROLL_SPEED: f32 = 16.0;
+/// How far the cursor travels with the button held before a press becomes a drag.
+const DRAG_SLOP: f32 = 6.0;
+/// Dragging a task this close to the top or bottom of the list scrolls it.
+const EDGE_ZONE: f32 = 44.0;
+/// Fastest edge scrolling while dragging, in pixels per second.
+const EDGE_SPEED: f32 = 900.0;
 
 struct Expanded {
     id: u64,
@@ -42,6 +48,16 @@ struct Expanded {
     notes: text_editor::Content,
     /// Notes stay folded away until asked for, or when the task already has some.
     notes_open: bool,
+}
+
+/// A task picked up with the mouse to be moved to another position.
+struct DragState {
+    id: u64,
+    /// Where the press happened; unknown until the cursor first moves.
+    origin: Option<iced::Point>,
+    at: iced::Point,
+    /// False while it may still be a plain click.
+    active: bool,
 }
 
 /// What the toast's "undo" button takes back.
@@ -84,6 +100,13 @@ pub struct App {
     scroll_max: f32,
     /// Time of the last glide step; `None` while the list is at rest.
     scroll_at: Option<Instant>,
+    /// Where the task list sits in the window, once it has reported in.
+    list_bounds: Option<iced::Rectangle>,
+    /// Position (among the open tasks) of the row under the cursor.
+    hover: Option<usize>,
+    drag: Option<DragState>,
+    /// A drag just ended: the click that the release would otherwise cause is ignored.
+    dropped: bool,
     toast: Option<Toast>,
     toast_gen: u64,
     dirty: bool,
@@ -109,6 +132,8 @@ pub enum Message {
     AddSubmit,
     ShowNotes,
     Toggle(u64),
+    /// Marks (or unmarks) the task as the one being worked on right now.
+    Working(u64),
     Open(u64),
     Close,
     EditTitle(String),
@@ -135,6 +160,12 @@ pub enum Message {
     ScrollFrame,
     /// The list reported its position (after a glide step, a scrollbar drag or a resize).
     Scrolled(scrollable::Viewport),
+    /// The cursor entered / left the open task at this position.
+    HoverRow(usize),
+    LeaveRow(usize),
+    PointerDown,
+    PointerUp,
+    PointerAt(iced::Point),
     Hotkey,
     TrayClick,
     Menu(String),
@@ -200,6 +231,10 @@ impl App {
             scroll_target: 0.0,
             scroll_max: f32::INFINITY,
             scroll_at: None,
+            list_bounds: None,
+            hover: None,
+            drag: None,
+            dropped: false,
             toast: None,
             toast_gen: 0,
             dirty: false,
@@ -287,16 +322,43 @@ impl App {
             return;
         }
         for (id, _) in std::mem::take(&mut self.completing) {
-            if let Some(t) = self.doc.task_mut(id) {
-                t.done = true;
-                t.done_at = Some(crate::store::now());
-            }
+            self.doc.finish(id);
             if self.selected == Some(id) {
                 self.selected = None;
             }
         }
         self.dirty = false;
         self.save();
+    }
+
+    /// True while a task is being dragged (not merely pressed).
+    fn dragging(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.active)
+    }
+
+    /// The release that ends a drag also looks like a click to the row under it; this
+    /// reports (and forgets) that case so the click can be ignored.
+    fn drag_click(&mut self) -> bool {
+        self.dragging() || std::mem::take(&mut self.dropped)
+    }
+
+    /// -1..1 while a dragged task is held near the top / bottom edge of the list.
+    fn drag_edge(&self) -> f32 {
+        let (Some(d), Some(b)) = (self.drag.as_ref().filter(|d| d.active), self.list_bounds) else { return 0.0 };
+        if !self.scroll_max.is_finite() {
+            return 0.0;
+        }
+        let up = (b.y + EDGE_ZONE - d.at.y) / EDGE_ZONE;
+        let down = (d.at.y - (b.y + b.height - EDGE_ZONE)) / EDGE_ZONE;
+        if up > 0.0 { -up.min(1.0) } else if down > 0.0 { down.min(1.0) } else { 0.0 }
+    }
+
+    /// Moves a task to `to` among the open tasks and saves.
+    fn move_task(&mut self, id: u64, to: usize) {
+        if self.doc.move_open(id, to) {
+            self.flash = Some((id, Instant::now()));
+            self.save();
+        }
     }
 
     fn show(&mut self) -> Cmd<Message> {
@@ -353,6 +415,12 @@ impl App {
                 self.expanded = None;
             }
         }
+    }
+
+    fn toggle_working(&mut self, id: u64) {
+        let on = self.doc.tasks.iter().any(|t| t.id == id && !t.working && !t.done);
+        self.doc.set_working(id, on);
+        self.save();
     }
 
     fn delete(&mut self, id: u64) -> Cmd<Message> {
@@ -416,6 +484,15 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Cmd<Message> {
+        #[cfg(feature = "devshot")]
+        if let Some(path) = std::env::var_os("MYTASKS_DRAG_LOG") {
+            use std::io::Write;
+            if matches!(message, Message::Working(_) | Message::HoverRow(_) | Message::LeaveRow(_) | Message::PointerDown | Message::PointerUp | Message::PointerAt(_) | Message::Open(_)) {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(f, "{message:?} hover={:?} drag={}", self.hover, self.drag.as_ref().map_or("none", |d| if d.active { "active" } else { "armed" }));
+                }
+            }
+        }
         match message {
             Message::WindowReady(id) => {
                 self.window = id;
@@ -491,8 +568,20 @@ impl App {
                     e.notes_open = true;
                 }
             }
-            Message::Toggle(id) => self.toggle(id),
+            Message::Toggle(id) => {
+                if !self.drag_click() {
+                    self.toggle(id);
+                }
+            }
+            Message::Working(id) => {
+                if !self.drag_click() {
+                    self.toggle_working(id);
+                }
+            }
             Message::Open(id) => {
+                if self.drag_click() {
+                    return Cmd::none();
+                }
                 if self.expanded.as_ref().is_some_and(|e| e.id == id) {
                     self.expanded = None;
                 } else {
@@ -613,7 +702,47 @@ impl App {
                 self.save();
             }
             Message::Key(key, mods, captured) => return self.on_key(key, mods, captured),
-            Message::Focus(f) => self.focused = f,
+            Message::Focus(f) => {
+                self.focused = f;
+                if !f {
+                    self.drag = None;
+                }
+            }
+            Message::HoverRow(i) => self.hover = Some(i),
+            Message::LeaveRow(i) => {
+                // While dragging, the last row stays the target across the gaps between rows.
+                if self.hover == Some(i) && !self.dragging() {
+                    self.hover = None;
+                }
+            }
+            Message::PointerDown => {
+                self.dropped = false;
+                self.drag = None;
+                if self.help || self.confirm_delete {
+                    return Cmd::none();
+                }
+                let id = self.hover.and_then(|i| self.doc.open_tasks().get(i).map(|t| t.id));
+                if let Some(id) = id.filter(|id| !self.completing.iter().any(|(c, _)| c == id)) {
+                    self.drag = Some(DragState { id, origin: None, at: iced::Point::ORIGIN, active: false });
+                }
+            }
+            Message::PointerAt(p) => {
+                if let Some(d) = self.drag.as_mut() {
+                    let origin = *d.origin.get_or_insert(p);
+                    d.at = p;
+                    if !d.active && origin.distance(p) > DRAG_SLOP {
+                        d.active = true;
+                    }
+                }
+            }
+            Message::PointerUp => {
+                if let Some(d) = self.drag.take().filter(|d| d.active) {
+                    self.dropped = true;
+                    if let Some(to) = self.hover.filter(|i| *i < self.doc.open_tasks().len()) {
+                        self.move_task(d.id, to);
+                    }
+                }
+            }
             Message::Wheel(delta) => {
                 let dy = match delta {
                     iced::mouse::ScrollDelta::Lines { y, .. } => -y * SCROLL_STEP,
@@ -625,11 +754,15 @@ impl App {
                 }
             }
             Message::ScrollFrame => {
-                let Some(last) = self.scroll_at else { return Cmd::none() };
+                let edge = self.drag_edge();
                 let now = Instant::now();
+                let Some(last) = self.scroll_at.or((edge != 0.0).then_some(now)) else { return Cmd::none() };
                 let dt = now.duration_since(last).as_secs_f32().min(0.05);
+                if edge != 0.0 {
+                    self.scroll_target = (self.scroll_target + edge * EDGE_SPEED * dt).clamp(0.0, self.scroll_max);
+                }
                 let gap = self.scroll_target - self.scroll_y;
-                if gap.abs() < 0.5 {
+                if gap.abs() < 0.5 && edge == 0.0 {
                     self.scroll_y = self.scroll_target;
                     self.scroll_at = None;
                 } else {
@@ -640,6 +773,7 @@ impl App {
             }
             Message::Scrolled(viewport) => {
                 self.scroll_max = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
+                self.list_bounds = Some(viewport.bounds());
                 #[cfg(feature = "devshot")]
                 if let Some(path) = std::env::var_os("MYTASKS_SCROLL_LOG") {
                     use std::io::Write;
@@ -672,10 +806,7 @@ impl App {
                     self.completing.retain(|(id, _)| !finished.contains(id));
                     done_now = finished.last().copied();
                     for id in finished {
-                        if let Some(t) = self.doc.task_mut(id) {
-                            t.done = true;
-                            t.done_at = Some(crate::store::now());
-                        }
+                        self.doc.finish(id);
                         if self.selected == Some(id) {
                             self.selected = None;
                         }
@@ -712,6 +843,14 @@ impl App {
                     self.doc.ui.lite = self.tray.lite.is_checked();
                     self.save();
                     return self.show_toast("Takes effect the next time the app starts", false);
+                }
+                MENU_AGENT => {
+                    let text = crate::mcp::setup_snippet();
+                    return Cmd::batch([
+                        iced::clipboard::write(text),
+                        self.show(),
+                        self.show_toast("Copied. Paste it into your AI app's MCP settings", false),
+                    ]);
                 }
                 MENU_QUIT => {
                     self.finish_completing();
@@ -755,6 +894,10 @@ impl App {
         let ctrl = mods.control();
         match key.as_ref() {
             Key::Named(Named::Escape) => {
+                if self.drag.take().is_some_and(|d| d.active) {
+                    self.dropped = true;
+                    return Cmd::none();
+                }
                 if self.confirm_delete {
                     self.confirm_delete = false;
                     return Cmd::none();
@@ -789,6 +932,11 @@ impl App {
                     self.toggle(id);
                 }
             }
+            Key::Character(c) if ctrl && c.eq_ignore_ascii_case("w") => {
+                if let Some(id) = self.selected {
+                    self.toggle_working(id);
+                }
+            }
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("e") => {
                 if let Some(id) = self.selected {
                     self.open_editor(id);
@@ -811,6 +959,14 @@ impl App {
                 }
                 let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
                 let pos = self.selected.and_then(|s| ids.iter().position(|x| *x == s));
+                if mods.alt() {
+                    // Alt+arrows carry the selected task along instead of moving the selection.
+                    let open = self.doc.open_tasks().len();
+                    if let (Some(id), Some(p)) = (self.selected, pos.filter(|p| *p < open)) {
+                        self.move_task(id, if down { p + 1 } else { p.saturating_sub(1) });
+                    }
+                    return Cmd::none();
+                }
                 self.selected = match (pos, down) {
                     (None, true) => ids.first().copied(),
                     (None, false) => None,
@@ -833,8 +989,11 @@ impl App {
         if self.animating() {
             subs.push(window::frames().map(|_| Message::Frame));
         }
-        if self.scroll_at.is_some() {
+        if self.scroll_at.is_some() || self.drag_edge() != 0.0 {
             subs.push(window::frames().map(|_| Message::ScrollFrame));
+        }
+        if self.drag.is_some() {
+            subs.push(event::listen_with(platform::on_pointer_move));
         }
         Subscription::batch(subs)
     }

@@ -18,6 +18,8 @@ pub struct Task {
     pub notes: String,
     pub created: i64,
     pub done_at: Option<i64>,
+    /// "I'm working on this right now". At most one task carries it.
+    pub working: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -147,6 +149,42 @@ impl Doc {
         v
     }
 
+    /// Marks one task as the one being worked on right now (clearing any other), or
+    /// clears the mark when `on` is false.
+    pub fn set_working(&mut self, id: u64, on: bool) {
+        for t in &mut self.tasks {
+            t.working = on && t.id == id && !t.done;
+        }
+    }
+
+    /// Marks a task done; a finished task is no longer being worked on.
+    pub fn finish(&mut self, id: u64) {
+        if let Some(t) = self.task_mut(id) {
+            t.done = true;
+            t.done_at = Some(now());
+            t.working = false;
+        }
+    }
+
+    /// Moves an open task of the current list so it ends up at position `to` among the
+    /// open tasks (0 is the top). Returns whether anything changed.
+    pub fn move_open(&mut self, id: u64, to: usize) -> bool {
+        let mut ids: Vec<u64> = self.open_tasks().iter().map(|t| t.id).collect();
+        let Some(from) = ids.iter().position(|x| *x == id) else { return false };
+        let to = to.min(ids.len() - 1);
+        if from == to {
+            return false;
+        }
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        for (i, id) in ids.into_iter().enumerate() {
+            if let Some(t) = self.task_mut(id) {
+                t.order = i as i64;
+            }
+        }
+        true
+    }
+
     /// Order value that puts a task at the top of the current open list.
     pub fn top_order(&self) -> i64 {
         self.open_tasks().first().map_or(0, |t| t.order - 1)
@@ -179,6 +217,18 @@ impl Store {
                     Doc::default()
                 }
             },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Doc::default(),
+            Err(e) => return Err(e),
+        };
+        doc.normalize();
+        Ok(doc)
+    }
+
+    /// Reads the document without touching anything on disk (no backup, no repair copy).
+    /// Used by the read-only agent connection.
+    pub fn peek(&self) -> io::Result<Doc> {
+        let mut doc = match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice::<Doc>(&bytes).map_err(io::Error::other)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Doc::default(),
             Err(e) => return Err(e),
         };
@@ -273,6 +323,41 @@ mod tests {
         assert!(store.load().unwrap().tasks.is_empty());
         assert_eq!(std::fs::read_to_string(dir.join("tasks.json.bad")).unwrap(), "{ not json");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn moving_a_task_reorders_only_the_open_tasks_of_the_list() {
+        let mut d = doc();
+        d.tasks.push(task(6, "l1", 9, None));
+        let open = |d: &Doc| d.open_tasks().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(open(&d), [2, 1, 6]);
+        assert!(d.move_open(6, 0));
+        assert_eq!(open(&d), [6, 2, 1]);
+        assert!(d.move_open(6, 1));
+        assert_eq!(open(&d), [2, 6, 1]);
+        assert!(d.move_open(2, 99));
+        assert_eq!(open(&d), [6, 1, 2]);
+        assert!(!d.move_open(6, 0));
+        assert!(!d.move_open(3, 0), "done tasks are not reordered");
+        assert!(!d.move_open(5, 0), "tasks of other lists are not touched");
+        assert_eq!(d.done_tasks().iter().map(|t| t.id).collect::<Vec<_>>(), [4, 3]);
+        assert!(d.top_order() < d.open_tasks()[0].order);
+    }
+
+    #[test]
+    fn only_one_task_is_being_worked_on_and_finishing_it_clears_the_mark() {
+        let mut d = doc();
+        d.set_working(1, true);
+        d.set_working(2, true);
+        assert_eq!(d.tasks.iter().filter(|t| t.working).map(|t| t.id).collect::<Vec<_>>(), [2]);
+        d.set_working(3, true);
+        assert!(d.tasks.iter().all(|t| !t.working), "a done task cannot be the current one");
+        d.set_working(5, true);
+        d.finish(5);
+        assert!(d.tasks.iter().all(|t| !t.working));
+        assert!(d.tasks.iter().find(|t| t.id == 5).unwrap().done);
+        let old: Task = serde_json::from_str(r#"{"id":1,"title":"x"}"#).unwrap();
+        assert!(!old.working, "files written by older versions still load");
     }
 
     fn two_lists() -> Doc {
