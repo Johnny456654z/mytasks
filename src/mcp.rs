@@ -7,6 +7,9 @@ use crate::store::{Doc, List, Store, Task, now};
 use std::cell::Cell;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -38,6 +41,33 @@ pub fn setup_snippet() -> String {
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
+/// Held while a request is being answered, so the connection never ends halfway through one.
+static BUSY: Mutex<()> = Mutex::new(());
+
+/// Size and date of the file at `path`, to tell one build of the exe from another.
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Ends this connection once MyTasks.exe has been replaced by another build (an update).
+/// An AI app keeps its connection running for as long as it is open, which would otherwise
+/// leave the old build running, and its file locked, long after the update.
+pub fn quit_when_replaced() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(started_as) = stamp(&exe) else { return };
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            // A missing file is an update in progress: wait for the new one.
+            if stamp(&exe).is_some_and(|now| now != started_as) {
+                let _busy = BUSY.lock();
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
 /// Answers requests until the agent closes the connection.
 pub fn serve(server: &Server) {
     let stdin = std::io::stdin();
@@ -47,6 +77,7 @@ pub fn serve(server: &Server) {
         if line.trim().is_empty() {
             continue;
         }
+        let _busy = BUSY.lock();
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => handle(server, &msg),
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),

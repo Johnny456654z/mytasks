@@ -134,6 +134,7 @@ The agent gets these tools:
 
 - **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
 - **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
+- **Updates:** when `MyTasks.exe` is replaced by a newer build, open agent connections close by themselves within a few seconds, so no old build keeps running. Reconnect in your AI app to get the new one.
 - The server runs only while the AI app is using it, works on `tasks.json` on your PC, and opens no network connection.
 
 <br>
