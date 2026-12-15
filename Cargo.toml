@@ -1,6 +1,6 @@
 [package]
 name = "mytasks"
-version = "1.7.0"
+version = "1.7.1"
 description = "A fast, native Windows task manager in a single small exe"
 license = "MIT"
 edition = "2024"
@@ -35,6 +35,8 @@ panic = "abort"
 # - iced_graphics/src/text.rs: right-aligned right-to-left text was drawn off-screen.
 # - iced_graphics/src/text/paragraph.rs: strike-through was drawn beside right-to-left text,
 #   and the caret and selection were mirrored in it (covered by tests/rtl_caret.rs).
+# - iced_graphics/src/text/editor.rs: the caret and selection of the multi-line editor were placed as if
+#   right-to-left text ran left to right (covered by tests/rtl_caret.rs).
 # - iced_tiny_skia/src/engine.rs: glows (shadows) ignored the redraw clip and smeared over the window.
 [patch.crates-io]
 iced_graphics = { path = "vendor/iced_graphics" }

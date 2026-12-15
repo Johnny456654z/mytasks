@@ -211,16 +211,9 @@ impl editor::Editor for Editor {
 
                 let (visual_line, offset) = lines
                     .find_map(|(i, line)| {
-                        let start = line
-                            .glyphs
-                            .first()
-                            .map(|glyph| glyph.start)
-                            .unwrap_or(0);
-                        let end = line
-                            .glyphs
-                            .last()
-                            .map(|glyph| glyph.end)
-                            .unwrap_or(0);
+                        // mytasks patch: the glyphs are in visual order, so in a
+                        // right-to-left line the first one is not the first letter.
+                        let (start, end) = logical_range(line);
 
                         let is_cursor_before_start = start > cursor.index;
 
@@ -240,23 +233,23 @@ impl editor::Editor for Editor {
                             // i is guaranteed to be > 0 because `start` is always
                             // 0 for the first line, so there is no way for the
                             // cursor to be before it.
-                            Some((i - 1, layout[i - 1].w))
+                            let previous = &layout[i - 1];
+                            Some((i - 1, caret_x(previous, logical_range(previous).1)))
                         } else if is_cursor_before_end {
-                            let offset = line
-                                .glyphs
-                                .iter()
-                                .take_while(|glyph| cursor.index > glyph.start)
-                                .map(|glyph| glyph.w)
-                                .sum();
-
-                            Some((i, offset))
+                            // mytasks patch: upstream summed glyph widths from the left
+                            // edge, which put the caret on the wrong side of
+                            // right-to-left text.
+                            Some((i, caret_x(line, cursor.index)))
                         } else {
                             None
                         }
                     })
                     .unwrap_or((
                         layout.len().saturating_sub(1),
-                        layout.last().map(|line| line.w).unwrap_or(0.0),
+                        layout
+                            .last()
+                            .map(|line| caret_x(line, logical_range(line).1))
+                            .unwrap_or(0.0),
                     ));
 
                 Selection::Caret(Point::new(
@@ -785,44 +778,71 @@ fn highlight_line(
 ) -> impl Iterator<Item = (f32, f32)> + '_ {
     let layout = line.layout_opt().map(Vec::as_slice).unwrap_or_default();
 
+    // mytasks patch: upstream measured from the left edge in glyph order, which
+    // highlighted the wrong letters of right-to-left text.
     layout.iter().map(move |visual_line| {
-        let start = visual_line
-            .glyphs
-            .first()
-            .map(|glyph| glyph.start)
-            .unwrap_or(0);
-        let end = visual_line
-            .glyphs
-            .last()
-            .map(|glyph| glyph.end)
-            .unwrap_or(0);
-
+        let (start, end) = logical_range(visual_line);
         let range = start.max(from)..end.min(to);
 
         if range.is_empty() {
+            return (0.0, 0.0);
+        }
+
+        let (left, right) = visual_line
+            .glyphs
+            .iter()
+            .filter(|glyph| glyph.start < range.end && glyph.end > range.start)
+            .fold((f32::MAX, f32::MIN), |(left, right), glyph| {
+                (left.min(glyph.x), right.max(glyph.x + glyph.w))
+            });
+
+        if left > right {
             (0.0, 0.0)
-        } else if range.start == start && range.end == end {
-            (0.0, visual_line.w)
         } else {
-            let first_glyph = visual_line
-                .glyphs
-                .iter()
-                .position(|glyph| range.start <= glyph.start)
-                .unwrap_or(0);
-
-            let mut glyphs = visual_line.glyphs.iter();
-
-            let x =
-                glyphs.by_ref().take(first_glyph).map(|glyph| glyph.w).sum();
-
-            let width: f32 = glyphs
-                .take_while(|glyph| range.end > glyph.start)
-                .map(|glyph| glyph.w)
-                .sum();
-
-            (x, width)
+            (left, right - left)
         }
     })
+}
+
+/// mytasks patch: the byte range of the text a visual line holds, whatever
+/// direction its glyphs run in.
+fn logical_range(line: &cosmic_text::LayoutLine) -> (usize, usize) {
+    let start = line.glyphs.iter().map(|glyph| glyph.start).min().unwrap_or(0);
+    let end = line.glyphs.iter().map(|glyph| glyph.end).max().unwrap_or(0);
+
+    (start, end)
+}
+
+/// mytasks patch: where the caret stands in a visual line for a byte index of
+/// its text. A left-to-right glyph is entered at its left edge, a right-to-left
+/// one at its right edge.
+fn caret_x(line: &cosmic_text::LayoutLine, index: usize) -> f32 {
+    for glyph in &line.glyphs {
+        if index >= glyph.start && index < glyph.end {
+            let part = (index - glyph.start) as f32
+                / (glyph.end - glyph.start).max(1) as f32;
+
+            return if glyph.level.is_rtl() {
+                glyph.x + glyph.w * (1.0 - part)
+            } else {
+                glyph.x + glyph.w * part
+            };
+        }
+    }
+
+    // After the last letter: the far edge of the glyph that ends there.
+    line.glyphs
+        .iter()
+        .filter(|glyph| glyph.end <= index)
+        .max_by_key(|glyph| glyph.end)
+        .map(|glyph| {
+            if glyph.level.is_rtl() {
+                glyph.x
+            } else {
+                glyph.x + glyph.w
+            }
+        })
+        .unwrap_or(0.0)
 }
 
 fn visual_lines_offset(line: usize, buffer: &cosmic_text::Buffer) -> i32 {

@@ -32,3 +32,44 @@ fn english_caret_moves_right_as_you_type() {
     let xs = caret_xs("test");
     assert!(xs[0].abs() < 1.0 && xs.windows(2).all(|w| w[1] > w[0]), "expected increasing x from 0, got {xs:?}");
 }
+
+/// The caret's x in the multi-line editor (Details, Notes) after each typed letter.
+fn editor_caret_xs(typed: &str) -> Vec<f32> {
+    use iced_graphics::core::text::editor::{Action, Edit, Editor as _, Selection};
+    use iced_graphics::core::text::highlighter::PlainText;
+    use iced_graphics::text::Editor;
+
+    let mut editor = Editor::with_text("");
+    let mut xs = Vec::new();
+    for letter in typed.chars() {
+        editor.perform(Action::Edit(Edit::Insert(letter)));
+        editor.update(Size::new(300.0, 100.0), Font::with_name("Segoe UI"), Pixels(13.0), LineHeight::default(), Wrapping::Word, &mut PlainText);
+        match editor.selection() {
+            Selection::Caret(point) => xs.push(point.x),
+            Selection::Range(_) => panic!("nothing is selected while typing"),
+        }
+    }
+    xs
+}
+
+#[test]
+fn hebrew_caret_in_the_editor_moves_left_as_you_type() {
+    let xs = editor_caret_xs("שלום עולם");
+    assert!(xs.windows(2).all(|w| w[1] < w[0]), "expected strictly decreasing x, got {xs:?}");
+}
+
+#[test]
+fn english_caret_in_the_editor_moves_right_as_you_type() {
+    let xs = editor_caret_xs("hello you");
+    assert!(xs[0] > 0.0 && xs.windows(2).all(|w| w[1] > w[0]), "expected increasing x, got {xs:?}");
+}
+
+#[test]
+fn english_inside_hebrew_keeps_the_editor_caret_at_the_word_being_typed() {
+    // A Latin word in a Hebrew line grows leftwards from the space before it, so the caret
+    // stays at the word's right end: left of the Hebrew, and never back at the line's edge.
+    let xs = editor_caret_xs("שלום abc");
+    let (after_hebrew, after_latin) = (xs[3], xs[7]);
+    assert!(after_latin < after_hebrew && after_latin > 200.0, "got {xs:?}");
+    assert!(xs[5..].iter().all(|x| (x - after_latin).abs() < 0.01), "got {xs:?}");
+}
