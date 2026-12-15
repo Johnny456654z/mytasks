@@ -10,7 +10,7 @@ use global_hotkey::GlobalHotKeyManager;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Subscription, Task as Cmd, event, window};
-use platform::{MENU_AGENT, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
+use platform::{MENU_AGENT, MENU_AGENT_LIST, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
 use std::time::{Duration, Instant};
 
 pub const TITLE: &str = "MyTasks";
@@ -903,11 +903,21 @@ impl App {
                     return self.show_toast("Takes effect the next time the app starts", false);
                 }
                 MENU_AGENT => {
-                    let text = crate::mcp::setup_snippet();
+                    let text = crate::mcp::setup_snippet(None);
                     return Cmd::batch([
                         iced::clipboard::write(text),
                         self.show(),
                         self.show_toast("Copied. Paste it into your AI app's MCP settings", false),
+                    ]);
+                }
+                MENU_AGENT_LIST => {
+                    // The agent gets the list that is open right now, and nothing else.
+                    let name = self.doc.lists.iter().find(|l| l.id == self.doc.ui.current).map(|l| l.name.clone()).unwrap_or_default();
+                    let text = crate::mcp::setup_snippet(Some(&name));
+                    return Cmd::batch([
+                        iced::clipboard::write(text),
+                        self.show(),
+                        self.show_toast(format!("Copied for \"{name}\" only. Paste it into your AI app's MCP settings"), false),
                     ]);
                 }
                 MENU_QUIT => {

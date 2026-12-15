@@ -33,11 +33,52 @@ pub struct Server {
     /// Number -> task id, as this agent last saw it. A number it sends back is looked up here,
     /// so it still means the same task when the user reordered the list in the meantime.
     shown: RefCell<HashMap<u64, u64>>,
+    /// Names of the only lists this connection may see and change (`--list`). Empty: all of them.
+    lists: Vec<String>,
 }
 
 impl Server {
-    pub fn new(store: Store, read_only: bool) -> Self {
-        Self { store, read_only, backed_up: Cell::new(false), shown: RefCell::default() }
+    pub fn new(store: Store, read_only: bool, lists: Vec<String>) -> Self {
+        Self { store, read_only, backed_up: Cell::new(false), shown: RefCell::default(), lists }
+    }
+
+    /// The part of the document this connection may see: everything, or only its lists with
+    /// their tasks. Every tool works on this view, so the other lists do not exist for the agent.
+    fn view(&self, full: &Doc) -> Result<Doc, String> {
+        if self.lists.is_empty() {
+            return Ok(full.clone());
+        }
+        for name in &self.lists {
+            if !full.lists.iter().any(|l| l.name.to_lowercase() == name.to_lowercase()) {
+                return Err(format!("This connection is limited to the list \"{name}\", which does not exist (was it renamed or deleted?). Ask the user to copy the AI agent setup from MyTasks again."));
+            }
+        }
+        let allowed = |list: &List| self.lists.iter().any(|n| n.to_lowercase() == list.name.to_lowercase());
+        let lists: Vec<List> = full.lists.iter().filter(|l| allowed(l)).cloned().collect();
+        let tasks = full.tasks.iter().filter(|t| lists.iter().any(|l| l.id == t.list)).cloned().collect();
+        let mut ui = full.ui.clone();
+        if !lists.iter().any(|l| l.id == ui.current) {
+            ui.current = lists[0].id.clone();
+        }
+        Ok(Doc { lists, tasks, ui })
+    }
+
+    /// Puts a changed view back into the whole document, which is what gets saved.
+    /// Tasks of the other lists, the lists themselves and the app's settings stay as they were.
+    fn merge(&self, full: Doc, view: &mut Doc) -> Doc {
+        if self.lists.is_empty() {
+            return view.clone();
+        }
+        let inside = |t: &Task| view.lists.iter().any(|l| l.id == t.list);
+        let known: Vec<u64> = full.tasks.iter().filter(|t| inside(t)).map(|t| t.id).collect();
+        let mut tasks: Vec<Task> = full.tasks.iter().filter(|t| !inside(t)).cloned().collect();
+        // A task added inside the view got an id that may be taken in another list.
+        let free = full.next_task_id().max(view.next_task_id());
+        for (t, id) in view.tasks.iter_mut().filter(|t| !known.contains(&t.id)).zip(free..) {
+            t.id = id;
+        }
+        tasks.extend(view.tasks.iter().cloned());
+        Doc { tasks, ..full }
     }
 
     /// Replaces the "number" an agent sent with the id of the task it stands for.
@@ -78,10 +119,12 @@ impl Server {
     }
 }
 
-/// The settings block an AI app needs to start this connection.
-pub fn setup_snippet() -> String {
+/// The settings block an AI app needs to start this connection: for every list, or for one.
+pub fn setup_snippet(only_list: Option<&str>) -> String {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "MyTasks.exe".into());
-    let config = json!({ "mcpServers": { "mytasks": { "command": exe, "args": ["--mcp"] } } });
+    let mut args = vec!["--mcp"];
+    args.extend(only_list.into_iter().flat_map(|name| ["--list", name]));
+    let config = json!({ "mcpServers": { "mytasks": { "command": exe, "args": args } } });
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
@@ -151,33 +194,39 @@ fn handle(server: &Server, msg: &Value) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "mytasks", "title": "MyTasks", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": format!("{INSTRUCTIONS}{}", if server.read_only { READ_ONLY_NOTE } else { "" }),
+                "instructions": format!(
+                    "{INSTRUCTIONS}{}{}",
+                    if server.read_only { READ_ONLY_NOTE } else { "" },
+                    if server.lists.is_empty() { String::new() } else { format!(" This connection only has access to: {}. The user's other lists are not available through it.", server.lists.join(", ")) }
+                ),
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools(server.read_only) }),
+        "tools/list" => json!({ "tools": tools(server.read_only, !server.lists.is_empty()) }),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
             let outcome = match server.store.peek() {
-                Ok(mut doc) => {
-                    let result = if !WRITERS.contains(&name) {
-                        call(&doc, name, &args)
+                Ok(full) => server.view(&full).and_then(|mut doc| {
+                    let reply = if !WRITERS.contains(&name) {
+                        call(&doc, name, &args)?
                     } else if server.read_only {
-                        Err("This connection is read-only, so tasks cannot be changed through it.".to_string())
+                        return Err("This connection is read-only, so tasks cannot be changed through it.".to_string());
+                    } else if name == "create_list" && !server.lists.is_empty() {
+                        return Err("This connection is limited to certain lists, so it cannot create new ones.".to_string());
                     } else {
-                        server.resolve(&doc, args).and_then(|args| change(&mut doc, name, &args)).and_then(|v| {
-                            if !server.backed_up.replace(true) {
-                                server.store.backup_for_agent();
-                            }
-                            server.store.save(&doc).map(|()| v).map_err(|e| format!("Could not save the tasks file: {e}"))
-                        })
+                        let args = server.resolve(&doc, args)?;
+                        let reply = change(&mut doc, name, &args)?;
+                        let whole = server.merge(full, &mut doc);
+                        if !server.backed_up.replace(true) {
+                            server.store.backup_for_agent();
+                        }
+                        server.store.save(&whole).map_err(|e| format!("Could not save the tasks file: {e}"))?;
+                        reply
                     };
-                    if let Ok(reply) = &result {
-                        server.remember(&doc, reply);
-                    }
-                    result
-                }
+                    server.remember(&doc, &reply);
+                    Ok(reply)
+                }),
                 Err(e) => Err(format!("Could not read the tasks file: {e}")),
             };
             let (text, failed) = match outcome {
@@ -194,7 +243,7 @@ fn handle(server: &Server, msg: &Value) -> Option<Value> {
 /// The tools that change tasks.
 const WRITERS: [&str; 7] = ["add_task", "update_task", "set_task_done", "set_current_task", "move_task", "delete_task", "create_list"];
 
-fn tools(read_only_connection: bool) -> Value {
+fn tools(read_only_connection: bool, limited_to_lists: bool) -> Value {
     let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
     let edits = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let deletes = json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false });
@@ -319,7 +368,8 @@ fn tools(read_only_connection: bool) -> Value {
         }
     ]);
     if let (Some(all), Value::Array(writers)) = (all.as_array_mut(), writers) {
-        all.extend(writers);
+        // A connection limited to certain lists cannot make new ones.
+        all.extend(writers.into_iter().filter(|t| !(limited_to_lists && t["name"] == "create_list")));
     }
     all
 }
@@ -662,14 +712,15 @@ mod tests {
 
     #[test]
     fn the_protocol_handshake_and_notifications() {
-        let store = Server::new(Store::new(std::env::temp_dir().join("mytasks-mcp-test-missing")), true);
+        let store = Server::new(Store::new(std::env::temp_dir().join("mytasks-mcp-test-missing")), true, Vec::new());
         let init = handle(&store, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } })).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
         assert_eq!(init["result"]["serverInfo"]["name"], "mytasks");
         assert!(handle(&store, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
         let list = handle(&store, &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).unwrap();
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
-        assert_eq!(tools(false).as_array().unwrap().len(), 3 + WRITERS.len());
+        assert_eq!(tools(false, false).as_array().unwrap().len(), 3 + WRITERS.len());
+        assert_eq!(tools(false, true).as_array().unwrap().len(), 3 + WRITERS.len() - 1, "no create_list on a limited connection");
         let unknown = handle(&store, &json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" })).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
         let call = handle(&store, &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "get_current_task" } })).unwrap();
@@ -738,7 +789,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::new(dir.clone());
         store.save(&doc()).unwrap();
-        let server = Server::new(Store::new(dir.clone()), false);
+        let server = Server::new(Store::new(dir.clone()), false, Vec::new());
         let tool = |name: &str, args: Value| {
             let reply = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } })).unwrap();
             let text = reply["result"]["content"][0]["text"].as_str().unwrap().to_string();
@@ -764,11 +815,62 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_limited_to_a_list_sees_and_changes_only_that_list() {
+        let dir = std::env::temp_dir().join(format!("mytasks-mcp-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(dir.clone());
+        store.save(&doc()).unwrap();
+        let server = Server::new(Store::new(dir.clone()), false, vec!["home".into()]);
+        let tool = |name: &str, args: Value| {
+            let reply = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } })).unwrap();
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap().to_string();
+            (reply["result"]["isError"] == true, serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)))
+        };
+        let init = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" })).unwrap();
+        assert!(init["result"]["instructions"].as_str().unwrap().contains("only has access to: home"));
+
+        // Only Home exists for this agent, and its tasks are numbered from 1.
+        let (_, all) = tool("get_tasks", json!({}));
+        assert_eq!(all["lists"].as_array().unwrap().len(), 1);
+        assert_eq!(all["lists"][0]["name"], "Home");
+        assert_eq!(all["lists"][0]["open"][0], json!({ "number": 1, "title": "לקנות חלב", "status": "open", "created": "2026-12-14" }));
+        assert_eq!(all["working_on_now"], json!([]), "the task marked in Work is not shown");
+        assert!(tool("get_tasks", json!({ "list": "Work" })).0);
+        assert_eq!(tool("search_tasks", json!({ "query": "bank" })).1["count"], 0);
+        assert!(tool("set_task_done", json!({ "number": 2 })).0, "there is no second task here");
+        assert!(tool("update_task", json!({ "number": 1, "list": "Work" })).0, "nothing can be moved out");
+        assert!(tool("create_list", json!({ "name": "New" })).0);
+
+        // Adding goes to Home even though Work is the list on screen, with an id that is free.
+        let (failed, added) = tool("add_task", json!({ "title": "Fix the tap" }));
+        assert!(!failed);
+        assert_eq!(added["task"]["number"], 1);
+        assert_eq!(added["open_tasks_now"], json!([{ "number": 1, "title": "Fix the tap" }, { "number": 2, "title": "לקנות חלב" }]));
+        assert_eq!(tool("set_task_done", json!({ "number": 2 })).1["task"]["title"], "לקנות חלב");
+
+        let saved = store.peek().unwrap();
+        assert_eq!(saved.ui.current, "l1", "the list on screen is left alone");
+        assert_eq!(saved.lists.len(), 2);
+        let work: Vec<_> = saved.tasks.iter().filter(|t| t.list == "l1").map(|t| (t.id, t.title.as_str(), t.done, t.working)).collect();
+        assert_eq!(work, [(1, "Write report", false, false), (2, "Call the bank", false, true), (4, "Old thing", true, false)], "Work is untouched");
+        let new = saved.tasks.iter().find(|t| t.title == "Fix the tap").unwrap();
+        assert_eq!((new.id, new.list.as_str()), (5, "l2"));
+        assert!(saved.tasks.iter().find(|t| t.id == 3).unwrap().done);
+
+        // A list that was renamed away is reported instead of opening everything.
+        let gone = Server::new(Store::new(dir.clone()), false, vec!["Garden".into()]);
+        let reply = handle(&gone, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "get_tasks" } })).unwrap();
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(!reply["result"]["content"][0]["text"].as_str().unwrap().contains("Work"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn changes_are_saved_and_the_file_is_copied_aside_first() {
         let dir = std::env::temp_dir().join(format!("mytasks-mcp-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Store::new(dir.clone()).save(&doc()).unwrap();
-        let server = Server::new(Store::new(dir.clone()), false);
+        let server = Server::new(Store::new(dir.clone()), false, Vec::new());
         let reply = handle(&server, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "add_task", "arguments": { "title": "From the agent" } } })).unwrap();
         assert_eq!(reply["result"]["isError"], false);
         let saved = Store::new(dir.clone()).peek().unwrap();

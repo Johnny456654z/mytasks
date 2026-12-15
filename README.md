@@ -103,7 +103,7 @@ A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your li
 
 MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
 
-1. Right-click the tray icon and choose **Copy AI agent setup (MCP)**.
+1. Right-click the tray icon and choose **Copy AI agent setup (MCP), all lists**.
 2. Paste it into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
 
 ```json
@@ -133,6 +133,7 @@ The agent gets these tools:
 | `create_list` | Creates a new list. |
 
 - **Numbers follow your order:** the agent sees your tasks as #1, #2, #3… from the top of the list, and the numbers shift when the order changes. A number it uses always means the task it last saw under it, even if you reordered in the meantime.
+- **One list only:** in the tray menu choose **Copy AI agent setup (MCP), open list only**, or add `"--list", "List name"` to `args` yourself. That agent then sees and changes only that list; your other lists do not exist for it. Repeat `--list` for more than one.
 - **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
 - **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
 - **Updates:** when `MyTasks.exe` is replaced by a newer build, open agent connections close by themselves within a few seconds, so no old build keeps running. Reconnect in your AI app to get the new one.

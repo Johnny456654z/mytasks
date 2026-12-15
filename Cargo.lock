@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "mytasks"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "global-hotkey",
  "iced",
