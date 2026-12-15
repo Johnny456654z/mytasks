@@ -73,3 +73,14 @@ fn english_inside_hebrew_keeps_the_editor_caret_at_the_word_being_typed() {
     assert!(after_latin < after_hebrew && after_latin > 200.0, "got {xs:?}");
     assert!(xs[5..].iter().all(|x| (x - after_latin).abs() < 0.01), "got {xs:?}");
 }
+
+#[test]
+fn selected_hebrew_in_a_one_line_field_gets_a_highlight_over_the_text() {
+    // Selecting everything: the caret positions before the first and after the last letter.
+    let xs = caret_xs("שלום");
+    let (start, end) = (xs[0], xs[4]);
+    assert!(end < start, "in Hebrew the end of the text is on the left, got {xs:?}");
+    let (x, width) = iced::widget::text_input::selection_span(start, end);
+    assert!(width > 20.0 && (x - end).abs() < 0.01, "expected a highlight from the left edge across the word, got x={x} width={width}");
+    assert_eq!(iced::widget::text_input::selection_span(3.0, 10.0), (3.0, 7.0));
+}

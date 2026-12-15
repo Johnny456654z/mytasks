@@ -1,6 +1,6 @@
 [package]
 name = "mytasks"
-version = "1.7.1"
+version = "1.7.2"
 description = "A fast, native Windows task manager in a single small exe"
 license = "MIT"
 edition = "2024"
@@ -37,7 +37,9 @@ panic = "abort"
 #   and the caret and selection were mirrored in it (covered by tests/rtl_caret.rs).
 # - iced_graphics/src/text/editor.rs: the caret and selection of the multi-line editor were placed as if
 #   right-to-left text ran left to right (covered by tests/rtl_caret.rs).
+# - iced_widget/src/text_input.rs: selected right-to-left text in a one-line field had no highlight.
 # - iced_tiny_skia/src/engine.rs: glows (shadows) ignored the redraw clip and smeared over the window.
 [patch.crates-io]
 iced_graphics = { path = "vendor/iced_graphics" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_widget = { path = "vendor/iced_widget" }
