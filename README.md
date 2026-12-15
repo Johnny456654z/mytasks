@@ -123,16 +123,20 @@ The agent gets these tools:
 | :-- | :-- |
 | `get_tasks` | Reads every list with its open tasks (in your order) and finished tasks. Can be narrowed to one list, or to open / done only. |
 | `get_current_task` | Reads the tasks you marked as being worked on right now. |
+| `get_lists` | Lists your lists with their task counts, and which one is open in the app. |
 | `search_tasks` | Finds tasks whose title, details or notes contain some text. |
 | `add_task` | Adds a task to a list, at the top or the bottom. |
+| `add_tasks` | Adds several tasks in one go, in the order given. |
 | `update_task` | Changes a task's title, details or notes, or moves it to another list. |
-| `set_task_done` | Marks a task done, or reopens it. |
+| `set_task_done` | Marks one or several tasks done, or reopens them. |
 | `set_current_task` | Sets or clears a task's "working on it" mark. |
-| `move_task` | Moves a task to another position in its list. |
-| `delete_task` | Deletes a task. |
+| `move_task` | Moves a task to another position in its list, or to its top or bottom. |
+| `delete_task` | Deletes one or several tasks. |
 | `create_list` | Creates a new list. |
+| `rename_list` | Renames a list. |
+| `delete_list` | Deletes a list. One that still has tasks is only deleted when the agent says so explicitly. |
 
-- **Numbers follow your order:** the agent sees your tasks as #1, #2, #3… from the top of the list, and the numbers shift when the order changes. A number it uses always means the task it last saw under it, even if you reordered in the meantime.
+- **Numbers follow your order:** the agent sees your tasks as #1, #2, #3… from the top of the list, and the numbers shift when the order changes. A task's id is that same number; there are no other ids. A number it uses always means the task it last saw under it, even if you reordered in the meantime.
 - **One list only:** in the tray menu choose **Copy AI agent setup (MCP), open list only**, or add `"--list", "List name"` to `args` yourself. That agent then sees and changes only that list; your other lists do not exist for it. Repeat `--list` for more than one.
 - **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
 - **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
