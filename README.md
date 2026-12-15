@@ -104,7 +104,7 @@ A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your li
 MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
 
 1. Right-click the tray icon and choose **Copy AI agent setup (MCP), all lists**.
-2. Paste it into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
+2. Paste it to your AI agent. What you copied holds the settings and a short guide written for the agent: how to connect, how your tasks are numbered, and how to behave (finish instead of delete, change only what you asked for). To set it up by hand instead, put the settings block into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
 
 ```json
 {

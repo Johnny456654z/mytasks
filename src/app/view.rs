@@ -506,7 +506,7 @@ impl App {
             step("●", CYAN, "Working on it", "Click Start on a task to mark that you are working on it right now. You can mark as many as you like. Click the mark again when you stop.".into()),
             step("↑", VIOLET, "Change the order", "Drag a task up or down and let go where it should sit. Alt+↑ and Alt+↓ move the selected task.".into()),
             step("☰", CYAN, "Lists", "New list creates another list, and the buttons at the top switch between them. Double-click a list name to rename it; Delete list sits next to the name.".into()),
-            step("✦", PINK, "AI agents", "Right-click the icon next to the clock and choose Copy AI agent setup (MCP), then paste it into your AI app's MCP settings. The agent can then read your lists and add, edit, finish or reorder tasks for you, and the app shows its changes right away. Choose \"open list only\" to give an agent just the list you have open.".into()),
+            step("✦", PINK, "AI agents", "Right-click the icon next to the clock and choose Copy AI agent setup (MCP), then paste it to your AI agent: it holds the settings and a guide that tells the agent how to use your lists. The agent can then read your lists and add, edit, finish or reorder tasks for you, and the app shows its changes right away. Choose \"open list only\" to give an agent just the list you have open.".into()),
             step("⚡", INDIGO, "Quick access", if hk.is_empty() {
                 "The icon next to the clock opens the app. The ✕ button only hides it there. To quit completely, right-click that icon.".to_string()
             } else {

@@ -128,6 +128,44 @@ pub fn setup_snippet(only_list: Option<&str>) -> String {
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
+/// What the tray menu copies: the settings block together with a guide written for the AI
+/// agent, so the user can paste the whole thing to the agent and it knows what to do.
+pub fn setup_guide(only_list: Option<&str>) -> String {
+    let scope = match only_list {
+        Some(name) => format!("This connection gives you one list only: \"{name}\". My other lists are not available through it, so do not look for them."),
+        None => "This connection gives you all my lists.".to_string(),
+    };
+    format!(
+        "# MyTasks: my to-do list
+
+MyTasks is the to-do app I use on this PC. Connect to it as an MCP server so you can read my tasks and keep them up to date for me. {scope}
+
+## Set it up
+
+Add this local (stdio) MCP server to your MCP settings, then reload your MCP servers. If your settings file already has an \"mcpServers\" block, add only the \"mytasks\" entry to it.
+
+```json
+{config}
+```
+
+To be able to read but never change anything, add \"--read-only\" to \"args\".
+
+## How to work with it
+
+- Call get_tasks first. Open tasks come in my priority order, most important first.
+- Every task has a number: #1 is the top open task, then #2, #3 and so on. Show me tasks with these numbers, and use the same numbers when you call the other tools.
+- Numbers shift when tasks are added, finished, moved or deleted. Every change you make returns the current numbers, so use those from then on.
+- Tasks I am working on right now are marked \"working_on_now\". get_current_task returns just those, and there can be several. When I say I am starting or stopping work on something, update the mark with set_current_task.
+- When I finish something, use set_task_done. Use delete_task only when I ask to delete, and check with me first.
+- New tasks: a short title, and everything else in \"details\". Write them in the language I used. They go to the top of the list unless I say otherwise.
+- Change only what I asked for. Do not reword, reorder or tidy up my other tasks on your own.
+- After a change, tell me in one line what you did, with the task's number and title.
+- I may edit the list in the app at the same time. If something you expected is missing, read the tasks again instead of guessing.
+",
+        config = setup_snippet(only_list)
+    )
+}
+
 /// Held while a request is being answered, so the connection never ends halfway through one.
 static BUSY: Mutex<()> = Mutex::new(());
 
@@ -863,6 +901,22 @@ mod tests {
         assert_eq!(reply["result"]["isError"], true);
         assert!(!reply["result"]["content"][0]["text"].as_str().unwrap().contains("Work"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_copied_guide_carries_working_settings() {
+        let guide = setup_guide(Some("עבודה"));
+        let block = guide.split("```json\n").nth(1).unwrap().split("\n```").next().unwrap();
+        let config: Value = serde_json::from_str(block).unwrap();
+        assert_eq!(config["mcpServers"]["mytasks"]["args"], json!(["--mcp", "--list", "עבודה"]));
+        assert!(guide.contains("one list only: \"עבודה\""));
+        let all = setup_guide(None);
+        assert!(all.contains("all my lists"));
+        // The guide names only tools that exist.
+        let names: Vec<String> = tools(false, false).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        for tool in ["get_tasks", "get_current_task", "set_current_task", "set_task_done", "delete_task"] {
+            assert!(all.contains(tool) && names.iter().any(|n| n == tool));
+        }
     }
 
     #[test]

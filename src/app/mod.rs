@@ -903,21 +903,21 @@ impl App {
                     return self.show_toast("Takes effect the next time the app starts", false);
                 }
                 MENU_AGENT => {
-                    let text = crate::mcp::setup_snippet(None);
+                    let text = crate::mcp::setup_guide(None);
                     return Cmd::batch([
                         iced::clipboard::write(text),
                         self.show(),
-                        self.show_toast("Copied. Paste it into your AI app's MCP settings", false),
+                        self.show_toast("Copied the setup and a guide. Paste it to your AI agent", false),
                     ]);
                 }
                 MENU_AGENT_LIST => {
                     // The agent gets the list that is open right now, and nothing else.
                     let name = self.doc.lists.iter().find(|l| l.id == self.doc.ui.current).map(|l| l.name.clone()).unwrap_or_default();
-                    let text = crate::mcp::setup_snippet(Some(&name));
+                    let text = crate::mcp::setup_guide(Some(&name));
                     return Cmd::batch([
                         iced::clipboard::write(text),
                         self.show(),
-                        self.show_toast(format!("Copied for \"{name}\" only. Paste it into your AI app's MCP settings"), false),
+                        self.show_toast(format!("Copied the setup and a guide for \"{name}\" only. Paste it to your AI agent"), false),
                     ]);
                 }
                 MENU_QUIT => {
