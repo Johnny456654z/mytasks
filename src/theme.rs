@@ -354,6 +354,16 @@ pub fn toast_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// A plain filled block (the squares of the phone link's QR code).
+pub fn solid(c: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style { background: Some(Background::Color(c)), ..container::Style::default() }
+}
+
+/// The white card a QR code sits on, so any phone camera reads it.
+pub fn qr_card(_: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(Color::WHITE)), border: Border { radius: 10.0.into(), ..Border::default() }, ..container::Style::default() }
+}
+
 /// Dimmed backdrop behind the help panel.
 pub fn scrim(_: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(Color::from_rgba(0.02, 0.02, 0.08, 0.72))), ..container::Style::default() }

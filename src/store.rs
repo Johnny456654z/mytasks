@@ -41,11 +41,14 @@ pub struct Ui {
     /// Low-memory mode: draw on the CPU and skip glows (slower, about 100 MB less RAM).
     #[serde(rename = "lightMode", default)]
     pub lite: bool,
+    /// Phone access: the app serves a page on the home network (off until turned on).
+    #[serde(rename = "phoneAccess", default)]
+    pub phone: bool,
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Self { current: String::new(), show_done: true, seen_help: false, lite: false }
+        Self { current: String::new(), show_done: true, seen_help: false, lite: false, phone: false }
     }
 }
 

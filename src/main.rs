@@ -5,6 +5,7 @@ mod icon;
 mod mcp;
 mod store;
 mod theme;
+mod web;
 mod win;
 
 use iced::window::settings::platform::CornerPreference;

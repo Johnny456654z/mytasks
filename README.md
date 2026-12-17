@@ -68,6 +68,9 @@ The interface is English, but your text follows its own direction. Hebrew and Ar
 ### 🪶 Stays out of the way
 Closing the window tucks it into the tray, where it uses about 2 MB of memory and no CPU.
 
+### 📱 On your phone too
+Turn on **Phone** and scan the code: your lists open in the phone's browser over your home Wi-Fi, where you can add, edit, finish and reorder tasks. [How it works](#-use-it-from-your-phone).
+
 ### 🤖 Readable by your AI agent
 A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your lists, see what you are working on, and add or update tasks for you.
 
@@ -145,6 +148,25 @@ The agent gets these tools:
 
 <br>
 
+## 📱 Use it from your phone
+
+MyTasks can serve your lists to a phone on the same Wi-Fi. Nothing goes through the internet and there is nothing to install on the phone.
+
+1. In MyTasks click **Phone** at the top (or right-click the tray icon and choose **Use from phone (home Wi-Fi)**), then **Turn on**.
+2. If Windows asks whether to allow MyTasks on the network, allow it for private networks.
+3. Scan the QR code with the phone's camera. The page opens in Safari or any other browser.
+4. On an iPhone, **Share → Add to Home Screen** keeps it as an app icon.
+
+From the phone you can switch lists, add tasks, edit the name, details and notes, mark what you are working on, finish, reorder, move between lists and delete. Changes show up in the app on the PC within a second, and the other way round.
+
+Good to know:
+
+- It is off until you turn it on, and it works only while MyTasks is running on the PC.
+- The link holds a secret key. Only devices on your home network are answered, and only those with the key get your tasks. **New link** makes a new key and locks out every phone that has the old one.
+- The connection is plain HTTP inside your home network, so use it on Wi-Fi you trust.
+
+<br>
+
 ## 📊 Performance
 
 MyTasks is drawn natively on the GPU. There is no browser engine inside it.
@@ -166,7 +188,8 @@ MyTasks is drawn natively on the GPU. There is no browser engine inside it.
 ## 🔒 Your data stays yours
 
 - Everything lives in one readable file: `%APPDATA%\MyTasks\tasks.json`
-- No account, no sync, no telemetry. The app never opens a network connection.
+- No account, no sync, no telemetry. The app never connects to the internet.
+- The only network feature is [phone access](#-use-it-from-your-phone), which is off until you turn it on and stays inside your home network.
 - A backup (`tasks.json.bak`) is refreshed every time the app starts.
 - Moving to a new PC is copying that one file.
 

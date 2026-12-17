@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17123A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MyTasks">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>MyTasks</title>
+<style>
+:root {
+  --top: #17123A; --mid: #0E1024; --low: #0B1A2E;
+  --surface: #1A1C3A; --field: #12132C;
+  --paper: #F5F4FF; --muted: #B4B2D6; --dim: #8481AE;
+  --violet: #8B5CF6; --cyan: #22D3EE; --mint: #34D399; --rose: #F87171; --pink: #EC4899;
+  --line: rgba(255, 255, 255, .10);
+  --aurora: linear-gradient(100deg, #8B5CF6, #6366F1 45%, #22D3EE);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { background: var(--mid); }
+body {
+  margin: 0; min-height: 100dvh; color: var(--paper);
+  font: 16px/1.4 -apple-system, "Segoe UI", system-ui, "Arial Hebrew", Arial, sans-serif;
+  background: linear-gradient(180deg, var(--top), var(--mid) 45%, var(--low)) fixed;
+  padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 28px) calc(env(safe-area-inset-left) + 16px);
+  -webkit-text-size-adjust: 100%;
+}
+main { max-width: 660px; margin: 0 auto; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.brand { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; font-size: 14px; height: 34px; }
+.brand i { color: var(--cyan); font-style: normal; }
+.brand .net { margin-inline-start: auto; font-weight: 400; font-size: 13px; color: var(--rose); }
+
+.lists { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0 12px; scrollbar-width: none; }
+.lists::-webkit-scrollbar { display: none; }
+.chip {
+  flex: none; min-height: 38px; padding: 0 15px; border-radius: 999px; font-size: 14px;
+  background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.chip.on { background: rgba(139, 92, 246, .28); border-color: var(--violet); color: var(--paper); font-weight: 600; }
+
+.head { display: flex; align-items: center; gap: 10px; }
+.head h1 { margin: 0; font-size: 27px; line-height: 1.2; font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.more { width: 44px; height: 44px; border-radius: 12px; color: var(--muted); font-size: 20px; }
+.more:active { background: rgba(255, 255, 255, .08); }
+.progress { display: flex; align-items: center; gap: 12px; margin: 8px 0 14px; color: var(--muted); font-size: 13px; }
+.bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .09); overflow: hidden; }
+.bar b { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--aurora); transition: width .3s; }
+.menu { display: flex; gap: 8px; margin: 0 0 12px; }
+
+.card { background: var(--surface); border: 1.5px solid rgba(139, 92, 246, .55); border-radius: 16px; padding: 6px 14px 12px; }
+.card input { width: 100%; border: 0; background: none; outline: 0; padding: 11px 0; }
+.card .name { font-size: 17px; font-weight: 600; border-bottom: 1px solid var(--line); }
+.card .row { display: flex; gap: 10px; align-items: center; }
+::placeholder { color: var(--dim); opacity: 1; }
+.go {
+  flex: none; min-height: 42px; padding: 0 20px; border-radius: 12px; font-weight: 600; font-size: 15px;
+  background: var(--aurora); border: 1px solid rgba(255, 255, 255, .2);
+}
+.go:disabled { opacity: .35; }
+
+ul { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
+.task { display: flex; align-items: flex-start; gap: 4px; background: rgba(255, 255, 255, .045); border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px 4px 2px; }
+.task.working { border-color: rgba(34, 211, 238, .6); background: rgba(34, 211, 238, .07); }
+.check { flex: none; width: 46px; height: 46px; display: grid; place-items: center; }
+.check::before { content: ""; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--dim); }
+.done .check::before { content: "✓"; display: grid; place-items: center; border-color: var(--mint); background: var(--mint); color: #062; font-size: 14px; font-weight: 700; }
+.body { flex: 1; min-width: 0; padding: 11px 0; text-align: start; }
+.t { font-size: 16px; overflow-wrap: anywhere; }
+.d { color: var(--muted); font-size: 14px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
+.done .t { color: var(--dim); text-decoration: line-through; }
+.tag { flex: none; align-self: center; font-size: 12px; font-weight: 600; color: var(--cyan); border: 1px solid rgba(34, 211, 238, .5); border-radius: 999px; padding: 3px 9px; }
+.x { flex: none; width: 44px; height: 46px; color: var(--dim); font-size: 16px; }
+
+.task.open { display: block; padding: 12px; background: var(--surface); border-color: rgba(139, 92, 246, .6); }
+.f { width: 100%; background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; outline: 0; resize: none; display: block; }
+.f:focus { border-color: rgba(34, 211, 238, .8); }
+.open label { display: block; color: var(--cyan); font-size: 12.5px; font-weight: 600; margin: 12px 2px 5px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.btn { min-height: 42px; padding: 0 14px; border-radius: 11px; font-size: 14.5px; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); }
+.btn:active { background: rgba(255, 255, 255, .14); }
+.btn:disabled { opacity: .35; }
+.btn.hot { border-color: rgba(34, 211, 238, .6); color: var(--cyan); }
+.btn.bad { color: var(--rose); border-color: rgba(248, 113, 113, .45); }
+.btn.end { margin-inline-start: auto; }
+select.btn { appearance: none; -webkit-appearance: none; max-width: 100%; }
+
+.sect { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 18px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.empty { color: var(--dim); text-align: center; padding: 34px 10px; }
+
+.wall { min-height: 70dvh; display: grid; place-content: center; text-align: center; gap: 10px; padding: 0 12px; }
+.wall h1 { font-size: 23px; margin: 0; }
+.wall p { color: var(--muted); margin: 0; max-width: 34ch; }
+
+#toast {
+  position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 16px); margin: 0 auto; max-width: 480px;
+  background: #2A1B3D; border: 1px solid rgba(248, 113, 113, .5); border-radius: 12px; padding: 12px 14px; font-size: 14.5px;
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><i>✦</i>MyTasks<span class="net" id="net" hidden>Can't reach your PC</span></div>
+  <div id="app" hidden>
+    <nav class="lists" id="lists" aria-label="Lists"></nav>
+    <div class="head"><h1 id="name" dir="auto"></h1><button class="more" id="more" aria-label="List options">⋯</button></div>
+    <div class="menu" id="menu" hidden>
+      <button class="btn" data-act="rename-list">Rename list</button>
+      <button class="btn bad" data-act="delete-list">Delete list</button>
+    </div>
+    <div class="progress"><div class="bar"><b id="bar"></b></div><span id="count"></span></div>
+    <form class="card" id="add" autocomplete="off">
+      <input class="name" id="new-title" dir="auto" placeholder="New task name" aria-label="New task name" enterkeyhint="next">
+      <div class="row">
+        <input id="new-details" dir="auto" placeholder="Details (optional)" aria-label="What needs to be done" enterkeyhint="done">
+        <button class="go" id="go" disabled>Add</button>
+      </div>
+    </form>
+    <div id="tasks"></div>
+  </div>
+  <div class="wall" id="wall" hidden>
+    <h1 id="wall-title"></h1>
+    <p id="wall-text"></p>
+  </div>
+</main>
+<div id="toast" role="alert" hidden></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+// The key comes with the link (after #). It stays in the address so a bookmark or a
+// Home Screen icon keeps working, and is remembered for visits without it.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("k");
+if (fromLink) store.set("key", fromLink);
+const key = fromLink || store.get("key") || "";
+
+let state = null;      // what the PC last sent
+let waiting = null;    // a newer state that arrived while a field was being typed in
+let current = store.get("list");
+let openId = null;     // the task whose card is open
+let showDone = store.get("done") !== "0";
+let saveTimer = null;
+let toastTimer = null;
+
+function wall(title, text) {
+  $("app").hidden = true; $("wall").hidden = false;
+  $("wall-title").textContent = title; $("wall-text").textContent = text;
+}
+function toast(text) {
+  $("toast").textContent = text; $("toast").hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4500);
+}
+
+async function call(path, body) {
+  let reply;
+  try {
+    reply = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Key": key, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  } catch {
+    $("net").hidden = false;
+    return null;
+  }
+  $("net").hidden = true;
+  const data = await reply.json().catch(() => ({}));
+  if (reply.status === 401) { state = null; wall("This link no longer works", "Open MyTasks on your PC, choose Phone, and scan the code again."); return null; }
+  if (!reply.ok) { toast(data.error || "That did not work. Try again."); return null; }
+  return data;
+}
+
+// Typing is never interrupted: while a field in the task list has focus, new data waits.
+const typing = () => { const a = document.activeElement; return !!a && $("tasks").contains(a) && /INPUT|TEXTAREA/.test(a.tagName); };
+function take(data, force) {
+  if (!data || data.same) return;
+  if (state && typing() && !force) { waiting = data; state.v = data.v; return; }
+  waiting = null; state = data; render();
+}
+async function act(body, force) { await flush(); take(await call("/api/do", body), force); }
+async function refresh() { if (document.hidden || !key) return; take(await call("/api/state" + (state ? "?v=" + encodeURIComponent(state.v) : ""))); }
+
+const list = () => state.lists.find((l) => l.id === current) || state.lists.find((l) => l.id === state.current) || state.lists[0];
+
+function row(t) {
+  if (t.id === openId && !t.done) {
+    const others = state.lists.filter((l) => l.id !== current);
+    const open = list().open, at = open.findIndex((x) => x.id === t.id);
+    return `<li class="task open" data-id="${t.id}">
+      <input class="f" data-f="title" dir="auto" aria-label="Task name" placeholder="Task name" value="${esc(t.title)}">
+      <label for="d${t.id}">What needs to be done</label>
+      <textarea class="f" id="d${t.id}" data-f="details" dir="auto" rows="2" placeholder="Details, steps, links...">${esc(t.details)}</textarea>
+      <label for="n${t.id}">Notes</label>
+      <textarea class="f" id="n${t.id}" data-f="notes" dir="auto" rows="2" placeholder="Anything else worth remembering...">${esc(t.notes)}</textarea>
+      <div class="acts">
+        <button class="btn ${t.working ? "hot" : ""}" data-act="working">${t.working ? "Stop working on it" : "Start working on it"}</button>
+        <button class="btn" data-act="up" aria-label="Move up" ${at === 0 ? "disabled" : ""}>↑</button>
+        <button class="btn" data-act="down" aria-label="Move down" ${at === open.length - 1 ? "disabled" : ""}>↓</button>
+        ${others.length ? `<select class="btn" data-act="to-list" aria-label="Move to another list"><option value="">Move to list…</option>${others.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select>` : ""}
+        <button class="btn bad" data-act="delete">Delete</button>
+        <button class="btn end" data-act="close">Close</button>
+      </div></li>`;
+  }
+  return `<li class="task ${t.done ? "done" : ""} ${t.working ? "working" : ""}" data-id="${t.id}">
+    <button class="check" data-act="done" aria-label="${t.done ? "Move back to open tasks" : "Mark as done"}"></button>
+    <${t.done ? "div" : 'button data-act="open"'} class="body"><div class="t" dir="auto">${esc(t.title)}</div>${t.details ? `<div class="d" dir="auto">${esc(t.details)}</div>` : ""}</${t.done ? "div" : "button"}>
+    ${t.working ? '<span class="tag">Working</span>' : ""}
+    ${t.done ? '<button class="x" data-act="delete" aria-label="Delete">✕</button>' : ""}</li>`;
+}
+
+function render() {
+  if (!state) return;
+  $("wall").hidden = true; $("app").hidden = false;
+  const l = list();
+  current = l.id;
+  if (!l.open.some((t) => t.id === openId)) openId = null;
+  $("lists").innerHTML = state.lists.map((x) => `<button class="chip ${x.id === l.id ? "on" : ""}" data-list="${esc(x.id)}" dir="auto">${esc(x.name)}</button>`).join("") + '<button class="chip" data-list="+">+ New list</button>';
+  $("name").textContent = l.name;
+  const all = l.open.length + l.done.length;
+  $("count").textContent = `${l.done.length} of ${all} done`;
+  $("bar").style.width = all ? `${(100 * l.done.length) / all}%` : "0";
+  $("tasks").innerHTML =
+    (l.open.length ? `<ul>${l.open.map(row).join("")}</ul>` : `<p class="empty">${l.done.length ? "Everything here is done." : "Nothing here yet. Add your first task above."}</p>`) +
+    (l.done.length ? `<button class="sect" data-act="toggle-done" aria-expanded="${showDone}">${showDone ? "▾" : "▸"} Done (${l.done.length})</button>${showDone ? `<ul>${l.done.map(row).join("")}</ul>` : ""}` : "");
+  document.querySelectorAll("textarea.f").forEach(grow);
+}
+const grow = (el) => { el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; };
+
+// Text typed into an open task is sent a moment after the last keystroke.
+async function flush() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  const card = document.querySelector(".task.open");
+  if (!card) return;
+  const body = { op: "edit", id: +card.dataset.id };
+  card.querySelectorAll("[data-f]").forEach((f) => { body[f.dataset.f] = f.value; });
+  if (!body.title.trim()) delete body.title;
+  take(await call("/api/do", body));
+}
+
+$("tasks").addEventListener("input", (e) => {
+  if (!e.target.dataset.f) return;
+  if (e.target.tagName === "TEXTAREA") grow(e.target);
+  clearTimeout(saveTimer); saveTimer = setTimeout(flush, 600);
+});
+$("tasks").addEventListener("focusout", () => setTimeout(async () => {
+  if (typing()) return;
+  await flush();
+  if (waiting) { state = waiting; waiting = null; render(); }
+}, 0));
+$("tasks").addEventListener("change", (e) => {
+  if (e.target.dataset.act === "to-list" && e.target.value) { const id = +e.target.closest("[data-id]").dataset.id; openId = null; act({ op: "to_list", id, list: e.target.value }, true); }
+});
+$("tasks").addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-act]");
+  if (!button || button.tagName === "SELECT") return;
+  const item = button.closest("[data-id]"), id = item ? +item.dataset.id : 0, l = list();
+  const task = [...l.open, ...l.done].find((t) => t.id === id);
+  switch (button.dataset.act) {
+    case "toggle-done": showDone = !showDone; store.set("done", showDone ? "1" : "0"); render(); break;
+    case "open": await flush(); openId = id; render(); break;
+    case "close": await flush(); openId = null; if (waiting) { state = waiting; waiting = null; } render(); break;
+    case "done": if (openId === id) openId = null; act({ op: "done", id, done: !task.done }, true); break;
+    case "working": act({ op: "working", id, on: !task.working }, true); break;
+    case "up": case "down": { const at = l.open.findIndex((t) => t.id === id); act({ op: "move", id, to: at + (button.dataset.act === "up" ? -1 : 1) }, true); break; }
+    case "delete": if (confirm(`Delete "${task.title}"?`)) { openId = null; act({ op: "delete", id }, true); } break;
+  }
+});
+
+$("lists").addEventListener("click", async (e) => {
+  const chip = e.target.closest("[data-list]");
+  if (!chip) return;
+  await flush();
+  if (chip.dataset.list === "+") {
+    const name = (prompt("Name of the new list") || "").trim();
+    if (!name) return;
+    const data = await call("/api/do", { op: "add_list", name });
+    if (data) { current = data.lists[data.lists.length - 1].id; store.set("list", current); take(data, true); }
+    return;
+  }
+  current = chip.dataset.list; store.set("list", current); openId = null; $("menu").hidden = true; render();
+});
+$("more").addEventListener("click", () => { $("menu").hidden = !$("menu").hidden; });
+$("menu").addEventListener("click", (e) => {
+  const l = list(), what = e.target.dataset.act;
+  if (what === "rename-list") {
+    const name = (prompt("New name for this list", l.name) || "").trim();
+    if (name && name !== l.name) act({ op: "rename_list", list: l.id, name }, true);
+  } else if (what === "delete-list") {
+    const n = l.open.length + l.done.length;
+    if (state.lists.length < 2) { toast("This is your only list, so it stays."); return; }
+    if (confirm(`Delete the list "${l.name}"${n ? ` and the ${n} task${n === 1 ? "" : "s"} in it` : ""}? This cannot be undone here.`)) { current = null; act({ op: "delete_list", list: l.id }, true); }
+  }
+  $("menu").hidden = true;
+});
+
+const title = $("new-title"), details = $("new-details");
+title.addEventListener("input", () => { $("go").disabled = !title.value.trim(); });
+title.addEventListener("keydown", (e) => { if (e.key === "Enter" && title.value.trim() && !details.value) { e.preventDefault(); details.focus(); } });
+$("add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!title.value.trim() || !state) return;
+  const body = { op: "add", list: list().id, title: title.value, details: details.value };
+  title.value = ""; details.value = ""; $("go").disabled = true;
+  await act(body, true);
+});
+
+if (!key) {
+  wall("Open the link from your PC", "In MyTasks on your PC choose Phone, then scan the code with this phone's camera.");
+} else {
+  refresh();
+  setInterval(refresh, 2000);
+  document.addEventListener("visibilitychange", refresh);
+}
+</script>
+</body>
+</html>

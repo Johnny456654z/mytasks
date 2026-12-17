@@ -10,7 +10,7 @@ use global_hotkey::GlobalHotKeyManager;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Subscription, Task as Cmd, event, window};
-use platform::{MENU_AGENT, MENU_AGENT_LIST, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_QUIT, Tray};
+use platform::{MENU_AGENT, MENU_AGENT_LIST, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_PHONE, MENU_QUIT, Tray};
 use std::time::{Duration, Instant};
 
 pub const TITLE: &str = "MyTasks";
@@ -116,6 +116,10 @@ pub struct App {
     save_gen: u64,
     undo: Option<Undo>,
     help: bool,
+    /// The running phone server, while phone access is on.
+    phone: Option<crate::web::Phone>,
+    /// Whether the "use from your phone" panel is open.
+    phone_panel: bool,
     window: Option<window::Id>,
     visible: bool,
     focused: bool,
@@ -181,6 +185,13 @@ pub enum Message {
     ResizeDir(window::Direction),
     Maximize,
     ToggleHelp,
+    /// Opens or closes the "use from your phone" panel.
+    PhonePanel,
+    /// Turns phone access on or off.
+    PhoneSet(bool),
+    PhoneCopy,
+    /// Replaces the secret in the phone link, locking out phones that have the old one.
+    PhoneNewLink,
     Noop,
     /// Sent a moment after hiding, once the window is really gone.
     TrimMemory,
@@ -219,7 +230,7 @@ impl App {
         };
         let hotkeys = GlobalHotKeyManager::new().ok();
         let hotkey_label = hotkeys.as_ref().and_then(platform::register_hotkey).unwrap_or("");
-        let tray = platform::build_tray(hotkey_label, doc.ui.lite);
+        let tray = platform::build_tray(hotkey_label, doc.ui.lite, doc.ui.phone);
         let seen = store.signature();
         let mut app = Self {
             seen,
@@ -248,6 +259,8 @@ impl App {
             save_gen: 0,
             undo: None,
             help: false,
+            phone: None,
+            phone_panel: false,
             window: None,
             visible: !start_hidden,
             focused: !start_hidden,
@@ -263,6 +276,11 @@ impl App {
             if start_hidden { after(Duration::from_secs(3), Message::TrimMemory) } else { Cmd::none() },
         ]);
         app.help = !app.doc.ui.seen_help;
+        if app.doc.ui.phone {
+            // Left on last time: serve again. A failure only leaves it off until asked for.
+            app.phone = crate::web::start(crate::data_dir()).ok();
+            app.tray.phone.set_checked(app.phone.is_some());
+        }
         (app, boot)
     }
 
@@ -341,6 +359,29 @@ impl App {
             ids.extend(self.doc.done_tasks().iter().map(|t| t.id));
         }
         ids
+    }
+
+    /// Starts or stops the phone server and remembers the choice.
+    fn set_phone(&mut self, on: bool) -> Cmd<Message> {
+        // Stops the running server, if any, and frees its port.
+        self.phone = None;
+        let mut failed = None;
+        if on {
+            match crate::web::start(crate::data_dir()) {
+                Ok(phone) => self.phone = Some(phone),
+                Err(e) => failed = Some(e),
+            }
+        }
+        self.doc.ui.phone = self.phone.is_some();
+        self.tray.phone.set_checked(self.doc.ui.phone);
+        self.save();
+        match failed {
+            Some(e) => {
+                self.toast = Some(Toast { text: e, undo: false, error: true });
+                Cmd::none()
+            }
+            None => Cmd::none(),
+        }
     }
 
     fn show_toast(&mut self, text: impl Into<String>, undo: bool) -> Cmd<Message> {
@@ -561,6 +602,11 @@ impl App {
                     }
                     if let Ok(typed) = std::env::var("MYTASKS_ADD") {
                         self.add_text = typed;
+                    }
+                    if std::env::var_os("MYTASKS_PHONE").is_some() {
+                        let _ = self.set_phone(true);
+                        self.phone_panel = true;
+                        self.help = false;
                     }
                     if std::env::var_os("MYTASKS_CONFIRM").is_some() {
                         self.confirm_delete = true;
@@ -902,6 +948,17 @@ impl App {
                     self.save();
                     return self.show_toast("Takes effect the next time the app starts", false);
                 }
+                MENU_PHONE => {
+                    let on = self.tray.phone.is_checked();
+                    let done = self.set_phone(on);
+                    if !on {
+                        return Cmd::batch([done, self.show_toast("Phone access is off", false)]);
+                    }
+                    // Turned on: show the code to scan.
+                    self.phone_panel = self.phone.is_some();
+                    self.help = false;
+                    return Cmd::batch([done, self.show()]);
+                }
                 MENU_AGENT => {
                     let text = crate::mcp::setup_guide(None);
                     return Cmd::batch([
@@ -943,6 +1000,28 @@ impl App {
                     return operation::focus(Id::new(ADD_INPUT));
                 }
             }
+            Message::PhonePanel => {
+                self.phone_panel = !self.phone_panel;
+                if !self.phone_panel {
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+            }
+            Message::PhoneSet(on) => return self.set_phone(on),
+            Message::PhoneCopy => {
+                if let Some(phone) = &self.phone {
+                    let link = phone.url();
+                    return Cmd::batch([iced::clipboard::write(link), self.show_toast("Copied the phone link", false)]);
+                }
+            }
+            Message::PhoneNewLink => {
+                self.phone = None;
+                crate::web::key(&crate::data_dir(), true);
+                let done = self.set_phone(true);
+                if self.phone.is_some() {
+                    return Cmd::batch([done, self.show_toast("New link made. Phones with the old link are locked out", false)]);
+                }
+                return done;
+            }
             // Handled in `update`, before every message.
             Message::Noop | Message::FileChanged => {}
             Message::TrimMemory => {
@@ -973,6 +1052,9 @@ impl App {
                 }
                 if self.help {
                     return self.update(Message::ToggleHelp);
+                }
+                if self.phone_panel {
+                    return self.update(Message::PhonePanel);
                 }
                 if self.list_edit.take().is_some() {
                     return operation::focus(Id::new(ADD_INPUT));

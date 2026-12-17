@@ -30,6 +30,9 @@ impl App {
         if self.help {
             layers.push(self.help_layer());
         }
+        if self.phone_panel {
+            layers.push(self.phone_layer());
+        }
         if self.confirm_delete {
             layers.push(self.confirm_delete_layer());
         }
@@ -53,6 +56,7 @@ impl App {
             brand,
             space().width(10),
             help,
+            button(text(if self.phone.is_some() { "Phone: on" } else { "Phone" }).size(11.5)).padding([5, 14]).on_press(Message::PhonePanel).style(theme::chip(self.phone.is_some())),
             space().width(Fill),
             win_button("—", Message::Minimize, false),
             win_button("▢", Message::Maximize, false),
@@ -537,6 +541,55 @@ impl App {
         .into()
     }
 
+    /// Turning phone access on and off, with the code a phone scans to open the lists.
+    fn phone_layer(&self) -> Element<'_, Message> {
+        let note = |s: &'static str| text(s).size(12.5).color(MUTED);
+        let mut content = column![row![text("✦").size(19.5).color(CYAN), text("Use it from your phone").size(21.5).font(BOLD)].spacing(10).align_y(Vertical::Center)].spacing(12);
+        match &self.phone {
+            None => {
+                content = content
+                    .push(text("Turn this on and MyTasks opens a small page on your home Wi-Fi. Your phone can then show your lists in Safari or any browser, and add, edit, finish and reorder tasks.").size(13.5))
+                    .push(note("It stays off until you turn it on, and only a phone that scanned your code gets in."))
+                    .push(
+                        row![
+                            space().width(Fill),
+                            button(text("Close").size(13)).padding([7, 16]).on_press(Message::PhonePanel).style(theme::ghost(MUTED)),
+                            button(text("Turn on").size(13).font(SEMIBOLD)).padding([7, 18]).on_press(Message::PhoneSet(true)).style(theme::primary),
+                        ]
+                        .spacing(8),
+                    );
+            }
+            Some(phone) => {
+                let link = phone.url();
+                let address = link.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
+                content = content
+                    .push(text("Scan this with your phone's camera").size(13.5))
+                    .push(container(qr_code(&link)).width(Fill).align_x(Horizontal::Center))
+                    .push(container(text(address).size(12.5).font(SEMIBOLD).color(CYAN)).width(Fill).align_x(Horizontal::Center))
+                    .push(note("The phone must be on the same Wi-Fi as this PC, and MyTasks must be running."))
+                    .push(note("If Windows asks whether to allow MyTasks on the network, allow it for private networks."))
+                    .push(note("On an iPhone, Share and then Add to Home Screen keeps it as an app."))
+                    .push(note("Anyone on your Wi-Fi who has this link can see and change your tasks. New link locks out the old one."))
+                    .push(
+                        row![
+                            button(text("Turn off").size(13)).padding([7, 14]).on_press(Message::PhoneSet(false)).style(theme::danger),
+                            button(text("New link").size(13)).padding([7, 14]).on_press(Message::PhoneNewLink).style(theme::ghost(MUTED)),
+                            space().width(Fill),
+                            button(text("Copy link").size(13)).padding([7, 14]).on_press(Message::PhoneCopy).style(theme::ghost(MUTED)),
+                            button(text("Done").size(13).font(SEMIBOLD)).padding([7, 18]).on_press(Message::PhonePanel).style(theme::primary),
+                        ]
+                        .spacing(8)
+                        .align_y(Vertical::Center),
+                    );
+            }
+        }
+        let card = container(scrollable(container(content).padding([20, 22])).height(iced::Length::Shrink)).max_width(430).style(theme::help_card);
+        let card = mouse_area(card).on_press(Message::Noop);
+        mouse_area(container(card).width(Fill).height(Fill).padding([40, 24]).align_x(Horizontal::Center).align_y(Vertical::Center).style(theme::scrim))
+            .on_press(Message::PhonePanel)
+            .into()
+    }
+
     /// "Are you sure?" before a list and its tasks are deleted.
     fn confirm_delete_layer(&self) -> Element<'_, Message> {
         let current = &self.doc.ui.current;
@@ -617,6 +670,29 @@ fn hint_tip<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Eleme
 
 fn key_badge(k: &str) -> Element<'_, Message> {
     container(text(k).size(11).font(SEMIBOLD)).padding([2, 8]).style(theme::badge(CYAN)).into()
+}
+
+/// The QR code of `link`: dark squares on a white card, drawn as runs of blocks.
+fn qr_code<'a>(link: &str) -> Element<'a, Message> {
+    const MODULE: f32 = 5.0;
+    let Ok(code) = qrcode::QrCode::new(link.as_bytes()) else {
+        return text("Use Copy link instead.").size(12.5).color(MUTED).into();
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+    let mut rows = column![];
+    for line in dark.chunks(width) {
+        let mut cells = row![].height(MODULE);
+        let mut at = 0;
+        while at < width {
+            let run = line[at..].iter().take_while(|d| **d == line[at]).count();
+            let block = container(space()).width(MODULE * run as f32).height(MODULE);
+            cells = cells.push(if line[at] { block.style(theme::solid(iced::Color::BLACK)) } else { block });
+            at += run;
+        }
+        rows = rows.push(cells);
+    }
+    container(rows).padding(20).style(theme::qr_card).into()
 }
 
 fn key_hint<'a>(k: &'a str, what: &'a str) -> Element<'a, Message> {

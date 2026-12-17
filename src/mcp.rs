@@ -538,7 +538,7 @@ fn tools(read_only_connection: bool, limited_to_lists: bool) -> Value {
 }
 
 /// Applies one of the `WRITERS` tools to the document. The caller saves it on success.
-fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
+pub(crate) fn change(doc: &mut Doc, name: &str, args: &Value) -> Result<Value, String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str);
     let filled = |key: &str| text(key).map(str::trim).filter(|s| !s.is_empty());
     // `Server::resolve` has already turned the agent's numbers into the tasks they stand for.
@@ -807,7 +807,7 @@ fn call(doc: &Doc, name: &str, args: &Value) -> Result<Value, String> {
 }
 
 /// A list's open tasks in the user's order, then its finished ones, newest first.
-fn split<'a>(doc: &'a Doc, list: &str) -> (Vec<&'a Task>, Vec<&'a Task>) {
+pub(crate) fn split<'a>(doc: &'a Doc, list: &str) -> (Vec<&'a Task>, Vec<&'a Task>) {
     let mut open: Vec<&Task> = doc.tasks.iter().filter(|t| t.list == list && !t.done).collect();
     open.sort_by_key(|t| (t.order, t.id));
     let mut done: Vec<&Task> = doc.tasks.iter().filter(|t| t.list == list && t.done).collect();
@@ -836,7 +836,7 @@ fn order(doc: &Doc) -> Vec<u64> {
 }
 
 /// Task id -> its number.
-fn numbers(doc: &Doc) -> HashMap<u64, u64> {
+pub(crate) fn numbers(doc: &Doc) -> HashMap<u64, u64> {
     order(doc).into_iter().zip(1..).collect()
 }
 
