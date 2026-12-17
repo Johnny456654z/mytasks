@@ -549,9 +549,15 @@ impl App {
             None => {
                 content = content
                     .push(text("Turn this on and MyTasks opens a small page on your home Wi-Fi. Your phone can then show your lists in Safari or any browser, and add, edit, finish and reorder tasks.").size(13.5))
-                    .push(note("It stays off until you turn it on, and only a phone that scanned your code gets in."))
+                    .push(note("It stays off until you turn it on. While it is on, anyone on your home Wi-Fi who types the address gets in."))
+                    .push(note("The first time, Windows asks you to approve letting phones on your home network reach MyTasks."))
                     .push(
                         row![
+                            if self.firewall {
+                                Element::from(button(text("Remove Windows permission").size(13)).padding([7, 14]).on_press(Message::PhoneForget).style(theme::ghost(MUTED)))
+                            } else {
+                                space().into()
+                            },
                             space().width(Fill),
                             button(text("Close").size(13)).padding([7, 16]).on_press(Message::PhonePanel).style(theme::ghost(MUTED)),
                             button(text("Turn on").size(13).font(SEMIBOLD)).padding([7, 18]).on_press(Message::PhoneSet(true)).style(theme::primary),
@@ -560,22 +566,29 @@ impl App {
                     );
             }
             Some(phone) => {
-                let link = phone.url();
-                let address = link.split('#').next().unwrap_or("").trim_end_matches('/').to_string();
+                let address = phone.url().trim_start_matches("http://").to_string();
                 content = content
-                    .push(text("Scan this with your phone's camera").size(13.5))
-                    .push(container(qr_code(&link)).width(Fill).align_x(Horizontal::Center))
-                    .push(container(text(address).size(12.5).font(SEMIBOLD).color(CYAN)).width(Fill).align_x(Horizontal::Center))
+                    .push(text("Type this address in your phone's browser").size(13.5))
+                    .push(container(text(address).size(25).font(BOLD).color(CYAN)).width(Fill).padding([10, 0]).align_x(Horizontal::Center))
                     .push(note("The phone must be on the same Wi-Fi as this PC, and MyTasks must be running."))
-                    .push(note("If Windows asks whether to allow MyTasks on the network, allow it for private networks."))
+                    .push(if self.firewall {
+                        Element::from(space())
+                    } else {
+                        row![
+                            text("Windows is blocking phones from reaching MyTasks.").size(12.5).color(theme::ROSE).width(Fill),
+                            button(text("Allow in Windows").size(13).font(SEMIBOLD)).padding([7, 14]).on_press(Message::PhoneAllow).style(theme::primary),
+                        ]
+                        .spacing(10)
+                        .align_y(Vertical::Center)
+                        .into()
+                    })
                     .push(note("On an iPhone, Share and then Add to Home Screen keeps it as an app."))
-                    .push(note("Anyone on your Wi-Fi who has this link can see and change your tasks. New link locks out the old one."))
+                    .push(note("Anyone on your Wi-Fi who types this address can see and change your tasks."))
                     .push(
                         row![
                             button(text("Turn off").size(13)).padding([7, 14]).on_press(Message::PhoneSet(false)).style(theme::danger),
-                            button(text("New link").size(13)).padding([7, 14]).on_press(Message::PhoneNewLink).style(theme::ghost(MUTED)),
                             space().width(Fill),
-                            button(text("Copy link").size(13)).padding([7, 14]).on_press(Message::PhoneCopy).style(theme::ghost(MUTED)),
+                            button(text("Copy address").size(13)).padding([7, 14]).on_press(Message::PhoneCopy).style(theme::ghost(MUTED)),
                             button(text("Done").size(13).font(SEMIBOLD)).padding([7, 18]).on_press(Message::PhonePanel).style(theme::primary),
                         ]
                         .spacing(8)
@@ -670,29 +683,6 @@ fn hint_tip<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Eleme
 
 fn key_badge(k: &str) -> Element<'_, Message> {
     container(text(k).size(11).font(SEMIBOLD)).padding([2, 8]).style(theme::badge(CYAN)).into()
-}
-
-/// The QR code of `link`: dark squares on a white card, drawn as runs of blocks.
-fn qr_code<'a>(link: &str) -> Element<'a, Message> {
-    const MODULE: f32 = 5.0;
-    let Ok(code) = qrcode::QrCode::new(link.as_bytes()) else {
-        return text("Use Copy link instead.").size(12.5).color(MUTED).into();
-    };
-    let width = code.width();
-    let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
-    let mut rows = column![];
-    for line in dark.chunks(width) {
-        let mut cells = row![].height(MODULE);
-        let mut at = 0;
-        while at < width {
-            let run = line[at..].iter().take_while(|d| **d == line[at]).count();
-            let block = container(space()).width(MODULE * run as f32).height(MODULE);
-            cells = cells.push(if line[at] { block.style(theme::solid(iced::Color::BLACK)) } else { block });
-            at += run;
-        }
-        rows = rows.push(cells);
-    }
-    container(rows).padding(20).style(theme::qr_card).into()
 }
 
 fn key_hint<'a>(k: &'a str, what: &'a str) -> Element<'a, Message> {

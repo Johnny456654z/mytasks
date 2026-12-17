@@ -1668,13 +1668,12 @@ dependencies = [
 
 [[package]]
 name = "mytasks"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "global-hotkey",
  "iced",
  "iced_graphics",
  "png 0.17.16",
- "qrcode",
  "serde",
  "serde_json",
  "tray-icon",
@@ -2280,12 +2279,6 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
-
-[[package]]
-name = "qrcode"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quote"

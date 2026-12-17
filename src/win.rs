@@ -83,3 +83,70 @@ pub fn trim_memory() {
         SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
+
+/// The name of the Windows Firewall rule that lets phones on the home network reach MyTasks.
+const FIREWALL_RULE: &str = "MyTasks phone access";
+
+/// What Windows Firewall says about our rule, or `None` when there is no such rule.
+fn firewall_rule() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("netsh")
+        .raw_arg(format!("advfirewall firewall show rule name=\"{FIREWALL_RULE}\" verbose"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_lowercase())
+}
+
+/// Whether the rule exists at all (to offer removing it).
+pub fn firewall_rule_exists() -> bool {
+    firewall_rule().is_some()
+}
+
+/// Whether the rule lets phones reach this exe on `port`.
+pub fn firewall_allows(port: u16) -> bool {
+    let Some(rule) = firewall_rule() else { return false };
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // netsh prints in the console's code page, so only a plain-ASCII path can be compared.
+    rule.contains(&port.to_string()) && (!exe.is_ascii() || rule.contains(&exe))
+}
+
+/// Adds the rule for `port` (replacing an older one), or removes it for `None`. Windows asks
+/// the user to approve first; this waits for that. Says whether the firewall now is as asked.
+pub fn firewall_set(port: Option<u16>) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+
+    let mut command = format!("/c netsh advfirewall firewall delete rule name=\"{FIREWALL_RULE}\"");
+    if let Some(port) = port {
+        let Ok(exe) = std::env::current_exe() else { return false };
+        // Only this program, this port, private (home) networks, and devices on the same network.
+        command += &format!(
+            " & netsh advfirewall firewall add rule name=\"{FIREWALL_RULE}\" dir=in action=allow program=\"{}\" protocol=TCP localport={port} profile=private remoteip=localsubnet",
+            exe.display()
+        );
+    }
+    let (verb, file, params) = (wide("runas"), wide("cmd.exe"), wide(&command));
+    // SAFETY: the struct is zeroed and then given valid, NUL-terminated strings that outlive the call.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = params.as_ptr();
+    info.nShow = 0; // hidden
+    // SAFETY: `info` is fully set up; the process handle is waited on and closed exactly once.
+    unsafe {
+        if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
+            return false; // declined, or could not ask
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        CloseHandle(info.hProcess);
+    }
+    match port {
+        Some(port) => firewall_allows(port),
+        None => !firewall_rule_exists(),
+    }
+}

@@ -120,6 +120,8 @@ pub struct App {
     phone: Option<crate::web::Phone>,
     /// Whether the "use from your phone" panel is open.
     phone_panel: bool,
+    /// While phone access is on: Windows Firewall lets phones in. While off: our rule is still there.
+    firewall: bool,
     window: Option<window::Id>,
     visible: bool,
     focused: bool,
@@ -190,8 +192,12 @@ pub enum Message {
     /// Turns phone access on or off.
     PhoneSet(bool),
     PhoneCopy,
-    /// Replaces the secret in the phone link, locking out phones that have the old one.
-    PhoneNewLink,
+    /// Asks Windows (with its approval window) to let phones reach MyTasks.
+    PhoneAllow,
+    /// Asks Windows to take that permission away again.
+    PhoneForget,
+    /// The firewall was asked; the panel shows where it stands now.
+    PhoneFirewall,
     Noop,
     /// Sent a moment after hiding, once the window is really gone.
     TrimMemory,
@@ -202,6 +208,17 @@ pub enum Message {
 }
 
 /// Emits `msg` after `wait` without blocking the async executor.
+/// Changes the Windows Firewall rule off the UI thread (Windows shows its approval window
+/// meanwhile), then reports back.
+fn ask_firewall(port: Option<u16>) -> Cmd<Message> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        crate::win::firewall_set(port);
+        let _ = tx.send(());
+    });
+    Cmd::perform(rx, |_| Message::PhoneFirewall)
+}
+
 fn after(wait: Duration, msg: Message) -> Cmd<Message> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || {
@@ -261,6 +278,7 @@ impl App {
             help: false,
             phone: None,
             phone_panel: false,
+            firewall: false,
             window: None,
             visible: !start_hidden,
             focused: !start_hidden,
@@ -375,13 +393,23 @@ impl App {
         self.doc.ui.phone = self.phone.is_some();
         self.tray.phone.set_checked(self.doc.ui.phone);
         self.save();
-        match failed {
-            Some(e) => {
-                self.toast = Some(Toast { text: e, undo: false, error: true });
-                Cmd::none()
-            }
-            None => Cmd::none(),
+        self.check_firewall();
+        if let Some(e) = failed {
+            self.toast = Some(Toast { text: e, undo: false, error: true });
+            return Cmd::none();
         }
+        match &self.phone {
+            // Turned on, but Windows would turn phones away: ask for the permission now.
+            Some(phone) if !self.firewall => ask_firewall(Some(phone.port())),
+            _ => Cmd::none(),
+        }
+    }
+
+    fn check_firewall(&mut self) {
+        self.firewall = match &self.phone {
+            Some(phone) => crate::win::firewall_allows(phone.port()),
+            None => crate::win::firewall_rule_exists(),
+        };
     }
 
     fn show_toast(&mut self, text: impl Into<String>, undo: bool) -> Cmd<Message> {
@@ -1000,8 +1028,23 @@ impl App {
                     return operation::focus(Id::new(ADD_INPUT));
                 }
             }
+            Message::PhoneAllow => {
+                if let Some(phone) = &self.phone {
+                    return ask_firewall(Some(phone.port()));
+                }
+            }
+            Message::PhoneForget => return ask_firewall(None),
+            Message::PhoneFirewall => {
+                self.check_firewall();
+                if self.phone.is_some() && !self.firewall {
+                    self.toast = Some(Toast { text: "Windows is still blocking phones. Choose Allow in Windows, then Yes.".into(), undo: false, error: true });
+                }
+            }
             Message::PhonePanel => {
                 self.phone_panel = !self.phone_panel;
+                if self.phone_panel {
+                    self.check_firewall();
+                }
                 if !self.phone_panel {
                     return operation::focus(Id::new(ADD_INPUT));
                 }
@@ -1010,17 +1053,8 @@ impl App {
             Message::PhoneCopy => {
                 if let Some(phone) = &self.phone {
                     let link = phone.url();
-                    return Cmd::batch([iced::clipboard::write(link), self.show_toast("Copied the phone link", false)]);
+                    return Cmd::batch([iced::clipboard::write(link), self.show_toast("Copied the address", false)]);
                 }
-            }
-            Message::PhoneNewLink => {
-                self.phone = None;
-                crate::web::key(&crate::data_dir(), true);
-                let done = self.set_phone(true);
-                if self.phone.is_some() {
-                    return Cmd::batch([done, self.show_toast("New link made. Phones with the old link are locked out", false)]);
-                }
-                return done;
             }
             // Handled in `update`, before every message.
             Message::Noop | Message::FileChanged => {}

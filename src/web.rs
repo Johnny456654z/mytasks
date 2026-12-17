@@ -1,7 +1,7 @@
 //! Phone access: a tiny web server on the home network, so the lists can be used from a
 //! phone's browser. It is off until the user turns it on, serves one page and a small JSON
-//! API, and answers only requests that carry the secret key from the link (or QR code) the
-//! app shows. Changes go through the same code AI agents use, and the app picks them up
+//! API, and answers only devices on the home network: anyone there who types the address
+//! gets in, with no code to enter. Changes go through the same code AI agents use, and the app picks them up
 //! from the tasks file like any other outside change.
 
 use crate::mcp;
@@ -9,7 +9,7 @@ use crate::store::{Doc, Store};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,17 +24,19 @@ const MAX_BODY: usize = 256 * 1024;
 /// A running server. Dropping it stops the server.
 pub struct Phone {
     port: u16,
-    key: String,
     stop: Arc<AtomicBool>,
     server: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Phone {
-    /// The link to open on the phone. The key rides in the part after `#`, which a browser
-    /// keeps to itself: it is never sent in a request line or stored in a server log.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The address to type on the phone.
     pub fn url(&self) -> String {
         let ip = lan_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        format!("http://{ip}:{}/#k={}", self.port, self.key)
+        format!("http://{ip}:{}", self.port)
     }
 }
 
@@ -52,13 +54,14 @@ impl Drop for Phone {
 
 /// Starts the server for the tasks in `dir`.
 pub fn start(dir: PathBuf) -> Result<Phone, String> {
-    let key = key(&dir, false);
+    // Version 1.8.0 kept a secret for its links here; nothing uses it any more.
+    let _ = std::fs::remove_file(dir.join("phone.key"));
     let listener = (PORT..PORT + 10)
         .find_map(|port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).ok())
         .ok_or("Could not open a network port for phone access.")?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = Arc::new(AtomicBool::new(false));
-    let shared = Arc::new(Shared { store: Store::new(dir), key: key.clone(), writing: Mutex::new(()), busy: AtomicUsize::new(0) });
+    let shared = Arc::new(Shared { store: Store::new(dir), writing: Mutex::new(()), busy: AtomicUsize::new(0) });
     let flag = stop.clone();
     let server = std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -77,44 +80,7 @@ pub fn start(dir: PathBuf) -> Result<Phone, String> {
             });
         }
     });
-    Ok(Phone { port, key, stop, server: Some(server) })
-}
-
-/// The secret that links carry, kept beside the tasks file so a saved link keeps working.
-/// `fresh` replaces it, which locks out every phone that has the old link.
-pub fn key(dir: &Path, fresh: bool) -> String {
-    let path = dir.join("phone.key");
-    if !fresh
-        && let Ok(saved) = std::fs::read_to_string(&path)
-        && saved.trim().len() >= 20
-        && saved.trim().bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        return saved.trim().to_string();
-    }
-    const LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-    let key: String = random_bytes(24).into_iter().map(|b| LETTERS[b as usize % LETTERS.len()] as char).collect();
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(&path, &key);
-    key
-}
-
-fn random_bytes(n: usize) -> Vec<u8> {
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        /// RtlGenRandom: the system's cryptographic random generator.
-        fn SystemFunction036(buffer: *mut u8, len: u32) -> u8;
-    }
-    let mut bytes = vec![0u8; n];
-    // SAFETY: the buffer is valid for `n` bytes and the call only writes into it.
-    if unsafe { SystemFunction036(bytes.as_mut_ptr(), n as u32) } == 0 {
-        // Never expected to fail; std's per-process random hash keys are the fallback.
-        use std::hash::{BuildHasher, Hasher};
-        for chunk in bytes.chunks_mut(8) {
-            let word = std::collections::hash_map::RandomState::new().build_hasher().finish().to_le_bytes();
-            chunk.copy_from_slice(&word[..chunk.len()]);
-        }
-    }
-    bytes
+    Ok(Phone { port, stop, server: Some(server) })
 }
 
 /// This PC's address on the home network: the one it would use to reach the internet.
@@ -128,7 +94,6 @@ pub fn lan_ip() -> Option<IpAddr> {
 
 struct Shared {
     store: Store,
-    key: String,
     /// Held from reading the tasks file to saving it, so two phones never overwrite each other.
     writing: Mutex<()>,
     busy: AtomicUsize,
@@ -138,7 +103,10 @@ struct Request {
     method: String,
     path: String,
     query: String,
-    key: String,
+    /// The `Host` the browser asked for.
+    host: String,
+    /// The request carries the header only our own page sends.
+    ours: bool,
     body: Vec<u8>,
 }
 
@@ -185,12 +153,13 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut first = lines.next()?.split(' ');
     let (method, target) = (first.next()?.to_string(), first.next()?);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let (mut length, mut key) = (0usize, String::new());
+    let (mut length, mut host, mut ours) = (0usize, String::new(), false);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         match name.trim().to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().ok()?,
-            "x-key" => key = value.trim().to_string(),
+            "host" => host = value.trim().to_string(),
+            "x-mytasks" => ours = true,
             _ => {}
         }
     }
@@ -205,26 +174,26 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         }
     }
     body.truncate(length);
-    Some(Request { method, path: path.to_string(), query: query.to_string(), key, body })
+    Some(Request { method, path: path.to_string(), query: query.to_string(), host, ours, body })
 }
 
-/// Compares without stopping at the first difference, so timing says nothing about the key.
-fn same_key(given: &str, real: &str) -> bool {
-    given.len() == real.len() && given.bytes().zip(real.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+/// The address a browser asked for is this PC's number (or "localhost"), not a web site's
+/// name. That, with the header only our own page can send, keeps web pages the user visits
+/// elsewhere from reaching the tasks through their browser.
+fn asked_by_our_page(request: &Request) -> bool {
+    let name = request.host.rsplit_once(':').map_or(request.host.as_str(), |(name, _)| name);
+    request.ours && (name == "localhost" || name.parse::<Ipv4Addr>().is_ok())
 }
 
 fn respond(shared: &Shared, request: &Request) -> (&'static str, &'static str, Vec<u8>) {
     const JSON: &str = "application/json; charset=utf-8";
     let json_reply = |status, value: Value| (status, JSON, value.to_string().into_bytes());
     match (request.method.as_str(), request.path.as_str()) {
-        // The page holds no tasks: it asks for them with the key from its own link.
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes().to_vec()),
         ("GET", "/icon.png") => ("200 OK", "image/png", icon_png()),
         ("GET", "/api/state") | ("POST", "/api/do") => {
-            if !same_key(&request.key, &shared.key) {
-                // A wrong key costs a moment, which makes guessing hopeless.
-                std::thread::sleep(Duration::from_millis(400));
-                return json_reply("401 Unauthorized", json!({ "error": "This link is not valid any more. Open the link from MyTasks on your PC again." }));
+            if !asked_by_our_page(request) {
+                return json_reply("403 Forbidden", json!({ "error": "Open MyTasks by typing the address shown on your PC." }));
             }
             let outcome = if request.method == "GET" {
                 let have = request.query.split('&').find_map(|pair| pair.strip_prefix("v=")).unwrap_or("");
@@ -390,39 +359,37 @@ mod tests {
         };
         doc.normalize();
         Store::new(dir.clone()).save(&doc).unwrap();
-        (Shared { store: Store::new(dir.clone()), key: "k".repeat(24), writing: Mutex::new(()), busy: AtomicUsize::new(0) }, dir)
+        (Shared { store: Store::new(dir.clone()), writing: Mutex::new(()), busy: AtomicUsize::new(0) }, dir)
     }
 
-    fn ask(shared: &Shared, method: &str, path: &str, key: &str, body: Value) -> (String, Value) {
+    fn ask(shared: &Shared, method: &str, path: &str, host: &str, ours: bool, body: Value) -> (String, Value) {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        let request = Request { method: method.into(), path: path.into(), query: query.into(), key: key.into(), body: body.to_string().into_bytes() };
+        let request = Request { method: method.into(), path: path.into(), query: query.into(), host: host.into(), ours, body: body.to_string().into_bytes() };
         let (status, _, body) = respond(shared, &request);
         (status.to_string(), serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
 
+    const HOME: &str = "192.168.1.5:8765";
+
     #[test]
-    fn nothing_is_told_without_the_key() {
-        let (shared, dir) = shared("key");
-        let key = shared.key.clone();
-        assert!(ask(&shared, "GET", "/api/state", "", Value::Null).0.starts_with("401"));
-        assert!(ask(&shared, "GET", "/api/state", "wrong-key-wrong-key-wrong", Value::Null).0.starts_with("401"));
-        assert!(ask(&shared, "POST", "/api/do", "", json!({ "op": "delete", "id": 7 })).0.starts_with("401"));
-        assert_eq!(shared.store.peek().unwrap().tasks.len(), 3, "nothing was deleted");
-        let (status, state) = ask(&shared, "GET", "/api/state", &key, Value::Null);
+    fn typing_the_address_is_enough_but_other_web_pages_get_nothing() {
+        let (shared, dir) = shared("open");
+        let (status, state) = ask(&shared, "GET", "/api/state", HOME, true, Value::Null);
         assert!(status.starts_with("200"));
         assert_eq!(state["lists"][0]["open"][0]["title"], "Call the bank");
         assert_eq!(state["lists"][1]["open"][0]["title"], "לקנות חלב");
-        // The page itself carries no tasks.
-        let (_, _, page) = respond(&shared, &Request { method: "GET".into(), path: "/".into(), query: String::new(), key: String::new(), body: Vec::new() });
-        assert!(!String::from_utf8(page).unwrap().contains("Call the bank"));
+        // A page from another site cannot add our header, and a site name is not our address.
+        assert!(ask(&shared, "POST", "/api/do", HOME, false, json!({ "op": "delete", "id": 7 })).0.starts_with("403"));
+        assert!(ask(&shared, "GET", "/api/state", "tasks.example.com:8765", true, Value::Null).0.starts_with("403"));
+        assert!(ask(&shared, "POST", "/api/do", "tasks.example.com", true, json!({ "op": "delete", "id": 7 })).0.starts_with("403"));
+        assert_eq!(shared.store.peek().unwrap().tasks.len(), 3, "nothing was deleted");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_phone_can_add_edit_reorder_finish_and_delete() {
         let (shared, dir) = shared("do");
-        let key = shared.key.clone();
-        let act = |body: Value| ask(&shared, "POST", "/api/do", &key, body);
+        let act = |body: Value| ask(&shared, "POST", "/api/do", HOME, true, body);
         let titles = |state: &Value, list: usize, part: &str| -> Vec<String> {
             state["lists"][list][part].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap().to_string()).collect()
         };
@@ -458,20 +425,10 @@ mod tests {
 
         // "Anything new?" is answered without sending the lists again.
         let v = state["v"].as_str().unwrap().to_string();
-        assert_eq!(ask(&shared, "GET", &format!("/api/state?v={v}"), &key, Value::Null).1, json!({ "same": true }));
-        assert!(ask(&shared, "GET", "/api/state?v=old", &key, Value::Null).1.get("lists").is_some());
+        assert_eq!(ask(&shared, "GET", &format!("/api/state?v={v}"), HOME, true, Value::Null).1, json!({ "same": true }));
+        assert!(ask(&shared, "GET", "/api/state?v=old", "localhost:8765", true, Value::Null).1.get("lists").is_some());
         // The saved file is what the app will read.
         assert!(shared.store.peek().unwrap().tasks.iter().any(|t| t.title == "Write the report"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_key_is_kept_until_a_new_one_is_asked_for() {
-        let dir = std::env::temp_dir().join(format!("mytasks-web-keyfile-{}", std::process::id()));
-        let first = key(&dir, false);
-        assert_eq!(first.len(), 24);
-        assert_eq!(key(&dir, false), first);
-        assert_ne!(key(&dir, true), first);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -489,7 +446,7 @@ mod tests {
     fn serve_invented_tasks() {
         let (_, dir) = shared("look");
         let phone = start(dir.clone()).unwrap();
-        println!("LINK http://127.0.0.1:{}/#k={}", phone.port, phone.key);
+        println!("LINK http://127.0.0.1:{}", phone.port);
         std::thread::sleep(Duration::from_secs(120));
         drop(phone);
         std::fs::remove_dir_all(dir).unwrap();
