@@ -211,6 +211,18 @@ The ✕ button hides MyTasks in the tray, next to the clock, so the hotkey can b
 </details>
 
 <details>
+<summary><b>Can I use it from my phone?</b></summary>
+<br>
+Yes, on your home Wi-Fi. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. See <a href="#-use-it-from-your-phone">Use it from your phone</a>.
+</details>
+
+<details>
+<summary><b>The page will not load on my phone.</b></summary>
+<br>
+Check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not mobile data or a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes.
+</details>
+
+<details>
 <summary><b>How do I uninstall it?</b></summary>
 <br>
 Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. That is everything.
@@ -253,9 +265,11 @@ cargo test
 | `src/app/platform.rs` | Tray icon, tray menu and global hotkey |
 | `src/store.rs` | Task model and atomic saving to `tasks.json` |
 | `src/mcp.rs` | The MCP server for AI agents (`MyTasks.exe --mcp`) |
+| `src/web.rs` | Phone access: the small web server for the home network |
+| `src/web/index.html` | The page a phone sees |
 | `src/theme.rs` | Palette and widget styles |
-| `src/win.rs` | The few direct Windows calls: single instance, autostart, memory trim |
-| `vendor/` | Two patched [iced](https://github.com/iced-rs/iced) crates, see [`vendor/README.md`](vendor/README.md) |
+| `src/win.rs` | The few direct Windows calls: single instance, autostart, memory trim, the firewall permission for phone access |
+| `vendor/` | Three patched [iced](https://github.com/iced-rs/iced) crates, see [`vendor/README.md`](vendor/README.md) |
 
 </details>
 
