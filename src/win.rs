@@ -104,12 +104,13 @@ pub fn firewall_rule_exists() -> bool {
     firewall_rule().is_some()
 }
 
-/// Whether the rule lets phones reach this exe on `port`.
+/// Whether the rule lets devices reach this exe on `port`, from home and (should the user's
+/// router forward the port) from outside it. The narrower rule of version 1.8 does not count.
 pub fn firewall_allows(port: u16) -> bool {
     let Some(rule) = firewall_rule() else { return false };
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
     // netsh prints in the console's code page, so only a plain-ASCII path can be compared.
-    rule.contains(&port.to_string()) && (!exe.is_ascii() || rule.contains(&exe))
+    rule.contains(&port.to_string()) && !rule.contains("localsubnet") && (!exe.is_ascii() || rule.contains(&exe))
 }
 
 /// Adds the rule for `port` (replacing an older one), or removes it for `None`. Windows asks
@@ -122,9 +123,10 @@ pub fn firewall_set(port: Option<u16>) -> bool {
     let mut command = format!("/c netsh advfirewall firewall delete rule name=\"{FIREWALL_RULE}\"");
     if let Some(port) = port {
         let Ok(exe) = std::env::current_exe() else { return false };
-        // Only this program, this port, private (home) networks, and devices on the same network.
+        // Only this program and this port, while the PC is on a private (home) network. Devices
+        // outside the home reach it only if the router forwards the port, and then need the code.
         command += &format!(
-            " & netsh advfirewall firewall add rule name=\"{FIREWALL_RULE}\" dir=in action=allow program=\"{}\" protocol=TCP localport={port} profile=private remoteip=localsubnet",
+            " & netsh advfirewall firewall add rule name=\"{FIREWALL_RULE}\" dir=in action=allow program=\"{}\" protocol=TCP localport={port} profile=private remoteip=any",
             exe.display()
         );
     }

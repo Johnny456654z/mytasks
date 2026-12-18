@@ -543,7 +543,9 @@ impl App {
 
     /// Turning phone access on and off, with the code a phone scans to open the lists.
     fn phone_layer(&self) -> Element<'_, Message> {
-        let note = |s: &'static str| text(s).size(12.5).color(MUTED);
+        fn note<'a>(s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+            text(s).size(12.5).color(MUTED)
+        }
         let mut content = column![row![text("✦").size(19.5).color(CYAN), text("Use it from your phone").size(21.5).font(BOLD)].spacing(10).align_y(Vertical::Center)].spacing(12);
         match &self.phone {
             None => {
@@ -567,6 +569,7 @@ impl App {
             }
             Some(phone) => {
                 let address = phone.url().trim_start_matches("http://").to_string();
+                let port = phone.port();
                 // Pictures show an example address, not the one of the PC they were taken on.
                 #[cfg(feature = "devshot")]
                 let address = std::env::var("MYTASKS_PHONE_ADDR").unwrap_or(address);
@@ -587,6 +590,19 @@ impl App {
                     })
                     .push(note("On an iPhone, Share and then Add to Home Screen keeps it as an app."))
                     .push(note("Anyone on your Wi-Fi who types this address can see and change your tasks."))
+                    .push(
+                        column![
+                            row![
+                                text("Away from home it asks for this code").size(13.5).width(Fill),
+                                button(text("New code").size(12)).padding([5, 10]).on_press(Message::PhoneNewCode).style(theme::ghost(MUTED)),
+                            ]
+                            .spacing(8)
+                            .align_y(Vertical::Center),
+                            container(text(phone.code()).size(22).font(BOLD).color(CYAN)).width(Fill).align_x(Horizontal::Center),
+                            note(format!("Only works if your router forwards port {port} to this PC. Then type your home's public address with :{port} at the end. That connection is not encrypted, so avoid it on public Wi-Fi.")),
+                        ]
+                        .spacing(8),
+                    )
                     .push(
                         row![
                             button(text("Turn off").size(13)).padding([7, 14]).on_press(Message::PhoneSet(false)).style(theme::danger),

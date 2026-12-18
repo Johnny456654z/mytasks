@@ -194,6 +194,8 @@ pub enum Message {
     PhoneCopy,
     /// Asks Windows (with its approval window) to let phones reach MyTasks.
     PhoneAllow,
+    /// Replaces the code, locking out devices that have the old one.
+    PhoneNewCode,
     /// Asks Windows to take that permission away again.
     PhoneForget,
     /// The firewall was asked; the panel shows where it stands now.
@@ -1036,6 +1038,11 @@ impl App {
                 }
             }
             Message::PhoneForget => return ask_firewall(None),
+            Message::PhoneNewCode => {
+                crate::web::code(&crate::data_dir(), true);
+                let done = self.set_phone(true);
+                return Cmd::batch([done, self.show_toast("New code made. Devices with the old code are locked out", false)]);
+            }
             Message::PhoneFirewall => {
                 self.check_firewall();
                 if self.phone.is_some() && !self.firewall {

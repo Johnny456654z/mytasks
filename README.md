@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/hero-phone.png" alt="MyTasks on the desktop, the Phone panel with its address, and the same list on a phone" width="100%">
+<img src="docs/hero-phone.png" alt="MyTasks on the desktop, the Phone panel with its address and code, and the same list on a phone" width="100%">
 
 # MyTasks
 
@@ -106,7 +106,7 @@ The agent gets these tools:
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/phone-setup.png" alt="The Phone panel showing the address to type" width="100%"></td>
+<td width="50%" align="center"><img src="docs/phone-setup.png" alt="The Phone panel showing the address to type and the code for use away from home" width="100%"></td>
 <td width="50%" align="center"><img src="docs/phone.png" alt="The same list in a phone's browser" width="78%"></td>
 </tr>
 <tr>
@@ -115,7 +115,9 @@ The agent gets these tools:
 </tr>
 </table>
 
-Add, edit, finish, reorder and delete from the phone; the PC shows it within a second. It is off until you turn it on, never leaves your home network, and has no password, so use it on Wi-Fi you trust.
+Add, edit, finish, reorder and delete from the phone; the PC shows it within a second. It is off until you turn it on, and at home there is no password, so use it on Wi-Fi you trust.
+
+**Away from home too, if you want it.** MyTasks listens on port **5989**. Leave your router alone and it stays inside your home. Forward port 5989 on the router to this PC and the same page opens from anywhere at your home's public address, where it asks for the code shown in the Phone panel. Ten wrong codes lock it for ten minutes, and **New code** locks out every device that has the old one. That outside connection is plain HTTP, not encrypted, so avoid it on public Wi-Fi.
 
 <br>
 
@@ -242,7 +244,7 @@ Yes, on your home Wi-Fi. Click <b>Phone</b>, turn it on, and type the address it
 <details>
 <summary><b>The page will not load on my phone.</b></summary>
 <br>
-Check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not mobile data or a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes.
+At home, check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes. Away from home it only loads if your router forwards port 5989 to the PC.
 </details>
 
 <details>

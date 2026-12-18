@@ -95,6 +95,12 @@ select.btn { appearance: none; -webkit-appearance: none; max-width: 100%; }
 .sect { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 18px; color: var(--muted); font-size: 14px; font-weight: 600; }
 .empty { color: var(--dim); text-align: center; padding: 34px 10px; }
 
+.wall { max-width: 360px; margin: 14dvh auto 0; display: grid; gap: 14px; text-align: center; }
+.wall h1 { font-size: 24px; margin: 0; }
+.wall p { color: var(--muted); margin: 0; }
+.wall input { text-align: center; font-size: 22px; letter-spacing: .08em; padding: 14px; text-transform: uppercase; }
+.wall .go { min-height: 48px; }
+
 #toast {
   position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 16px); margin: 0 auto; max-width: 480px;
   background: #2A1B3D; border: 1px solid rgba(248, 113, 113, .5); border-radius: 12px; padding: 12px 14px; font-size: 14.5px;
@@ -123,6 +129,12 @@ select.btn { appearance: none; -webkit-appearance: none; max-width: 100%; }
     <div id="tasks"></div>
   </div>
 </main>
+<form class="wall" id="lock" hidden autocomplete="off">
+  <h1>Enter your code</h1>
+  <p id="lock-text">You are outside your home network. The code is in MyTasks on your PC, under Phone.</p>
+  <input class="f" id="code" aria-label="Code" placeholder="XXXXX-XXXXX" autocapitalize="characters" autocorrect="off" spellcheck="false">
+  <button class="go">Open my tasks</button>
+</form>
 <div id="toast" role="alert" hidden></div>
 <script>
 "use strict";
@@ -136,6 +148,7 @@ let current = store.get("list");
 let openId = null;     // the task whose card is open
 let showDone = store.get("done") !== "0";
 let saveTimer = null;
+let locked = false;    // waiting for the code
 let toastTimer = null;
 
 function toast(text) {
@@ -146,13 +159,22 @@ function toast(text) {
 async function call(path, body) {
   let reply;
   try {
-    reply = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-MyTasks": "1", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+    reply = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-MyTasks": "1", "X-Code": store.get("code") || "", "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
   } catch {
     $("net").hidden = false;
     return null;
   }
   $("net").hidden = true;
   const data = await reply.json().catch(() => ({}));
+  if (reply.status === 401 || reply.status === 429) {
+    // Away from home: ask for the code, and stop asking the PC until one is entered.
+    locked = true; state = null;
+    $("app").hidden = true; $("lock").hidden = false;
+    if (reply.status === 429) $("lock-text").textContent = data.error;
+    else if (store.get("code")) $("lock-text").textContent = "That code is not right. Check it in MyTasks on your PC, under Phone.";
+    store.set("code", "");
+    return null;
+  }
   if (!reply.ok) { toast(data.error || "That did not work. Try again."); return null; }
   return data;
 }
@@ -165,7 +187,7 @@ function take(data, force) {
   waiting = null; state = data; render();
 }
 async function act(body, force) { await flush(); take(await call("/api/do", body), force); }
-async function refresh() { if (document.hidden) return; take(await call("/api/state" + (state ? "?v=" + encodeURIComponent(state.v) : ""))); }
+async function refresh() { if (document.hidden || locked) return; take(await call("/api/state" + (state ? "?v=" + encodeURIComponent(state.v) : ""))); }
 
 const list = () => state.lists.find((l) => l.id === current) || state.lists.find((l) => l.id === state.current) || state.lists[0];
 
@@ -292,6 +314,13 @@ $("add").addEventListener("submit", async (e) => {
   await act(body, true);
 });
 
+$("lock").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!$("code").value.trim()) return;
+  store.set("code", $("code").value.trim()); $("code").value = "";
+  locked = false; $("lock").hidden = true;
+  refresh();
+});
 refresh();
 setInterval(refresh, 2000);
 document.addEventListener("visibilitychange", refresh);

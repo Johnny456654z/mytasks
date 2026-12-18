@@ -1,7 +1,8 @@
 //! Phone access: a tiny web server on the home network, so the lists can be used from a
 //! phone's browser. It is off until the user turns it on, serves one page and a small JSON
-//! API, and answers only devices on the home network: anyone there who types the address
-//! gets in, with no code to enter. Changes go through the same code AI agents use, and the app picks them up
+//! API. Devices on the home network that type the address get in with no code. Devices
+//! outside the home (which only reach this PC if the user's router forwards the port) must
+//! give a code. Changes go through the same code AI agents use, and the app picks them up
 //! from the tasks file like any other outside change.
 
 use crate::mcp;
@@ -9,13 +10,13 @@ use crate::store::{Doc, Store};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The first port tried; the next few are tried when it is taken.
-const PORT: u16 = 8765;
+const PORT: u16 = 5989;
 const PAGE: &str = include_str!("web/index.html");
 /// Requests answered at the same time; more than a household of phones ever needs.
 const MAX_BUSY: usize = 24;
@@ -24,6 +25,7 @@ const MAX_BODY: usize = 256 * 1024;
 /// A running server. Dropping it stops the server.
 pub struct Phone {
     port: u16,
+    code: String,
     stop: Arc<AtomicBool>,
     server: Option<std::thread::JoinHandle<()>>,
 }
@@ -31,6 +33,11 @@ pub struct Phone {
 impl Phone {
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The code asked of devices outside the home, as shown to the user.
+    pub fn code(&self) -> String {
+        format!("{}-{}", &self.code[..self.code.len() / 2], &self.code[self.code.len() / 2..])
     }
 
     /// The address to type on the phone.
@@ -54,6 +61,7 @@ impl Drop for Phone {
 
 /// Starts the server for the tasks in `dir`.
 pub fn start(dir: PathBuf) -> Result<Phone, String> {
+    let code = code(&dir, false);
     // Version 1.8.0 kept a secret for its links here; nothing uses it any more.
     let _ = std::fs::remove_file(dir.join("phone.key"));
     let listener = (PORT..PORT + 10)
@@ -61,7 +69,7 @@ pub fn start(dir: PathBuf) -> Result<Phone, String> {
         .ok_or("Could not open a network port for phone access.")?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = Arc::new(AtomicBool::new(false));
-    let shared = Arc::new(Shared { store: Store::new(dir), writing: Mutex::new(()), busy: AtomicUsize::new(0) });
+    let shared = Arc::new(Shared { store: Store::new(dir), code: Some(code.clone()), misses: Mutex::new(Vec::new()), writing: Mutex::new(()), busy: AtomicUsize::new(0) });
     let flag = stop.clone();
     let server = std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -80,7 +88,45 @@ pub fn start(dir: PathBuf) -> Result<Phone, String> {
             });
         }
     });
-    Ok(Phone { port, stop, server: Some(server) })
+    Ok(Phone { port, code, stop, server: Some(server) })
+}
+
+/// The code for access from outside the home, kept beside the tasks file so a phone that
+/// knows it keeps working. `fresh` replaces it, which locks out every device that has the old one.
+pub fn code(dir: &Path, fresh: bool) -> String {
+    const LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    const LEN: usize = 10;
+    let path = dir.join("phone.code");
+    if !fresh
+        && let Ok(saved) = std::fs::read_to_string(&path)
+        && saved.trim().len() == LEN
+        && saved.trim().bytes().all(|b| LETTERS.contains(&b))
+    {
+        return saved.trim().to_string();
+    }
+    let code: String = random_bytes(LEN).into_iter().map(|b| LETTERS[b as usize % LETTERS.len()] as char).collect();
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&path, &code);
+    code
+}
+
+fn random_bytes(n: usize) -> Vec<u8> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        /// RtlGenRandom: the system's cryptographic random generator.
+        fn SystemFunction036(buffer: *mut u8, len: u32) -> u8;
+    }
+    let mut bytes = vec![0u8; n];
+    // SAFETY: the buffer is valid for `n` bytes and the call only writes into it.
+    if unsafe { SystemFunction036(bytes.as_mut_ptr(), n as u32) } == 0 {
+        // Never expected to fail; std's per-process random hash keys are the fallback.
+        use std::hash::{BuildHasher, Hasher};
+        for chunk in bytes.chunks_mut(8) {
+            let word = std::collections::hash_map::RandomState::new().build_hasher().finish().to_le_bytes();
+            chunk.copy_from_slice(&word[..chunk.len()]);
+        }
+    }
+    bytes
 }
 
 /// This PC's address on the home network: the one it would use to reach the internet.
@@ -94,6 +140,10 @@ pub fn lan_ip() -> Option<IpAddr> {
 
 struct Shared {
     store: Store,
+    /// The code devices outside the home must give; with `None` they are not answered.
+    code: Option<String>,
+    /// When wrong codes were given lately, to stop guessing.
+    misses: Mutex<Vec<Instant>>,
     /// Held from reading the tasks file to saving it, so two phones never overwrite each other.
     writing: Mutex<()>,
     busy: AtomicUsize,
@@ -107,13 +157,21 @@ struct Request {
     host: String,
     /// The request carries the header only our own page sends.
     ours: bool,
+    /// The code the page was given by its user, if any.
+    code: String,
+    /// The device asking is on the home network (or is this PC).
+    peer_local: bool,
     body: Vec<u8>,
 }
 
-/// Only devices on the same home network (or this PC) are answered at all.
+fn is_home(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_loopback() || ip.is_link_local()
+}
+
+/// The device is on the same home network, or is this PC.
 fn is_local(addr: &SocketAddr) -> bool {
     match addr.ip() {
-        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V4(ip) => is_home(ip),
         IpAddr::V6(ip) => ip.is_loopback(),
     }
 }
@@ -121,10 +179,12 @@ fn is_local(addr: &SocketAddr) -> bool {
 fn serve(shared: &Shared, mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    if !stream.peer_addr().is_ok_and(|a| is_local(&a)) {
+    let peer_local = stream.peer_addr().is_ok_and(|a| is_local(&a));
+    if !peer_local && shared.code.is_none() {
         return;
     }
-    let Some(request) = read_request(&mut stream) else { return };
+    let Some(mut request) = read_request(&mut stream) else { return };
+    request.peer_local = peer_local;
     let (status, kind, body) = respond(shared, &request);
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:\r\nConnection: close\r\n\r\n",
@@ -153,13 +213,14 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut first = lines.next()?.split(' ');
     let (method, target) = (first.next()?.to_string(), first.next()?);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let (mut length, mut host, mut ours) = (0usize, String::new(), false);
+    let (mut length, mut host, mut ours, mut code) = (0usize, String::new(), false, String::new());
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         match name.trim().to_ascii_lowercase().as_str() {
             "content-length" => length = value.trim().parse().ok()?,
             "host" => host = value.trim().to_string(),
             "x-mytasks" => ours = true,
+            "x-code" => code = value.trim().to_string(),
             _ => {}
         }
     }
@@ -174,15 +235,52 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         }
     }
     body.truncate(length);
-    Some(Request { method, path: path.to_string(), query: query.to_string(), host, ours, body })
+    Some(Request { method, path: path.to_string(), query: query.to_string(), host, ours, code, peer_local: false, body })
 }
 
-/// The address a browser asked for is this PC's number (or "localhost"), not a web site's
-/// name. That, with the header only our own page can send, keeps web pages the user visits
-/// elsewhere from reaching the tasks through their browser.
-fn asked_by_our_page(request: &Request) -> bool {
+/// Wrong codes allowed within `MISS_WINDOW` before every code is refused for a while.
+const MAX_MISSES: usize = 10;
+const MISS_WINDOW: Duration = Duration::from_secs(600);
+
+enum Access {
+    Yes,
+    /// Not our own page asking: a web page the user has open elsewhere, or a stray client.
+    No,
+    NeedCode,
+    TooManyTries,
+}
+
+/// Compares without stopping at the first difference, so timing says nothing about the code.
+fn same(given: &str, real: &str) -> bool {
+    given.len() == real.len() && given.bytes().zip(real.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+/// Who may use the tasks. A request needs the header only our own page can send. It is let
+/// in with no code when it comes from the home network AND was typed as a home address:
+/// the second part keeps out web pages that point a site name at this PC, and anything
+/// that reaches this PC through a tunnel. Everything else needs the code.
+fn access(shared: &Shared, request: &Request) -> Access {
+    if !request.ours {
+        return Access::No;
+    }
     let name = request.host.rsplit_once(':').map_or(request.host.as_str(), |(name, _)| name);
-    request.ours && (name == "localhost" || name.parse::<Ipv4Addr>().is_ok())
+    if request.peer_local && (name == "localhost" || name.parse::<Ipv4Addr>().is_ok_and(is_home)) {
+        return Access::Yes;
+    }
+    let Some(code) = &shared.code else { return Access::No };
+    let Ok(mut misses) = shared.misses.lock() else { return Access::NeedCode };
+    misses.retain(|at| at.elapsed() < MISS_WINDOW);
+    if misses.len() >= MAX_MISSES {
+        return Access::TooManyTries;
+    }
+    let given: String = request.code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
+    if same(&given, code) {
+        return Access::Yes;
+    }
+    if !given.is_empty() {
+        misses.push(Instant::now());
+    }
+    Access::NeedCode
 }
 
 fn respond(shared: &Shared, request: &Request) -> (&'static str, &'static str, Vec<u8>) {
@@ -192,8 +290,11 @@ fn respond(shared: &Shared, request: &Request) -> (&'static str, &'static str, V
         ("GET", "/") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes().to_vec()),
         ("GET", "/icon.png") => ("200 OK", "image/png", icon_png()),
         ("GET", "/api/state") | ("POST", "/api/do") => {
-            if !asked_by_our_page(request) {
-                return json_reply("403 Forbidden", json!({ "error": "Open MyTasks by typing the address shown on your PC." }));
+            match access(shared, request) {
+                Access::Yes => {}
+                Access::No => return json_reply("403 Forbidden", json!({ "error": "Open MyTasks by typing the address shown on your PC." })),
+                Access::NeedCode => return json_reply("401 Unauthorized", json!({ "error": "Enter the code shown in MyTasks on your PC." })),
+                Access::TooManyTries => return json_reply("429 Too Many Requests", json!({ "error": "Too many wrong codes. Try again in ten minutes." })),
             }
             let outcome = if request.method == "GET" {
                 let have = request.query.split('&').find_map(|pair| pair.strip_prefix("v=")).unwrap_or("");
@@ -359,12 +460,12 @@ mod tests {
         };
         doc.normalize();
         Store::new(dir.clone()).save(&doc).unwrap();
-        (Shared { store: Store::new(dir.clone()), writing: Mutex::new(()), busy: AtomicUsize::new(0) }, dir)
+        (Shared { store: Store::new(dir.clone()), code: None, misses: Mutex::new(Vec::new()), writing: Mutex::new(()), busy: AtomicUsize::new(0) }, dir)
     }
 
     fn ask(shared: &Shared, method: &str, path: &str, host: &str, ours: bool, body: Value) -> (String, Value) {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        let request = Request { method: method.into(), path: path.into(), query: query.into(), host: host.into(), ours, body: body.to_string().into_bytes() };
+        let request = Request { method: method.into(), path: path.into(), query: query.into(), host: host.into(), ours, code: String::new(), peer_local: true, body: body.to_string().into_bytes() };
         let (status, _, body) = respond(shared, &request);
         (status.to_string(), serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
@@ -383,6 +484,42 @@ mod tests {
         assert!(ask(&shared, "GET", "/api/state", "tasks.example.com:8765", true, Value::Null).0.starts_with("403"));
         assert!(ask(&shared, "POST", "/api/do", "tasks.example.com", true, json!({ "op": "delete", "id": 7 })).0.starts_with("403"));
         assert_eq!(shared.store.peek().unwrap().tasks.len(), 3, "nothing was deleted");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn outside_the_home_needs_the_code() {
+        let (mut shared, dir) = shared("outside");
+        let from = |shared: &Shared, peer_local: bool, host: &str, code: &str| {
+            let request = Request { method: "GET".into(), path: "/api/state".into(), query: String::new(), host: host.into(), ours: true, code: code.into(), peer_local, body: Vec::new() };
+            respond(shared, &request).0.to_string()
+        };
+        // With no code set, nothing but the home network typed as a home address.
+        assert!(from(&shared, false, "203.0.113.9:5989", "ABCDE23456").starts_with("403"));
+        assert!(from(&shared, true, "203.0.113.9:5989", "").starts_with("403"));
+        shared.code = Some("ABCDE23456".into());
+        assert!(from(&shared, true, HOME, "").starts_with("200"), "at home there is still no code");
+        assert!(from(&shared, false, "203.0.113.9:5989", "").starts_with("401"));
+        assert!(from(&shared, false, "203.0.113.9:5989", "abcde-23456").starts_with("200"), "as typed from the panel");
+        // Through a tunnel the device looks like this PC, but the address is a site's name.
+        assert!(from(&shared, true, "my-tunnel.example.com", "").starts_with("401"));
+        assert!(from(&shared, true, "my-tunnel.example.com", "ABCDE23456").starts_with("200"));
+        // Guessing stops after a few wrong codes, even for the right one.
+        for _ in 0..MAX_MISSES {
+            assert!(from(&shared, false, "203.0.113.9:5989", "WRONG22222").starts_with("401"));
+        }
+        assert!(from(&shared, false, "203.0.113.9:5989", "ABCDE23456").starts_with("429"));
+        assert!(from(&shared, true, HOME, "").starts_with("200"), "home is not locked out");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_code_is_kept_until_a_new_one_is_asked_for() {
+        let dir = std::env::temp_dir().join(format!("mytasks-web-code-{}", std::process::id()));
+        let first = code(&dir, false);
+        assert_eq!(first.len(), 10);
+        assert_eq!(code(&dir, false), first);
+        assert_ne!(code(&dir, true), first);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
