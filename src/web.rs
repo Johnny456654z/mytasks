@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The first port tried; the next few are tried when it is taken.
-const PORT: u16 = 5989;
+/// The one port MyTasks listens on. It never moves to another: the address people typed,
+/// the Windows permission and a router's port forwarding all depend on it.
+pub const PORT: u16 = 5989;
 const PAGE: &str = include_str!("web/index.html");
 /// Requests answered at the same time; more than a household of phones ever needs.
 const MAX_BUSY: usize = 24;
@@ -64,9 +65,15 @@ pub fn start(dir: PathBuf) -> Result<Phone, String> {
     let code = code(&dir, false);
     // Version 1.8.0 kept a secret for its links here; nothing uses it any more.
     let _ = std::fs::remove_file(dir.join("phone.key"));
-    let listener = (PORT..PORT + 10)
-        .find_map(|port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).ok())
-        .ok_or("Could not open a network port for phone access.")?;
+    // A MyTasks that was just closed may hold the port for a moment longer: wait for it.
+    let listener = (0..15)
+        .find_map(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).ok()
+        })
+        .ok_or(format!("Port {PORT} is in use by another program, so phone access could not start."))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let stop = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Shared { store: Store::new(dir), code: Some(code.clone()), misses: Mutex::new(Vec::new()), writing: Mutex::new(()), busy: AtomicUsize::new(0) });
