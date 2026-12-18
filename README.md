@@ -1,15 +1,12 @@
 <div align="center">
 
-<img src="docs/hero.png" alt="MyTasks: the main list, a task open for editing, and the built-in guide" width="100%">
+<img src="docs/hero-phone.png" alt="MyTasks on the desktop, the Phone panel with its address, and the same list on a phone" width="100%">
 
 # MyTasks
 
 ### Your to-do list, one hotkey away.
 
-A native Windows task manager that opens in a blink, sits quietly in the tray,<br>
-and ships as **a single 6.9 MB exe**. No installer, no account, no Electron.
-
-<br>
+On your PC, in your AI agent, and on your phone.
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-MyTasks.exe-7c5cff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)
 
@@ -19,90 +16,45 @@ and ships as **a single 6.9 MB exe**. No installer, no account, no Electron.
 [![Rust](https://img.shields.io/badge/built_with-Rust-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![License](https://img.shields.io/github/license/Johnny456654z/mytasks?color=34d399)](LICENSE)
 
-[Download](#-download) · [Features](#-features) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [AI agents](#-connect-an-ai-agent) · [Performance](#-performance) · [FAQ](#-faq) · [Build from source](#%EF%B8%8F-build-from-source)
-
 </div>
 
 <br>
 
-## 🚀 Download
-
-**[⬇ Download MyTasks.exe](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)** and run it. That is the entire setup.
-
-- One file. Keep it on the desktop, in a folder, or on a USB stick.
-- Nothing else is installed, and no other files appear next to it.
-- Works on Windows 10 and 11 (64-bit).
-
-> [!NOTE]
-> The exe is not code-signed yet, so SmartScreen may say *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Prefer not to trust a binary? [Build it yourself](#%EF%B8%8F-build-from-source) in one command.
-
-<br>
-
-## ✨ Features
-
 <table>
 <tr>
-<td width="50%" valign="top">
-
-### ⚡ Capture in seconds
-Press the global shortcut from any app, type the task, hit <kbd>Enter</kbd> twice. The shortcut is <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>, or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> when another app already uses that one; the app shows which at the bottom of its window.
-
-### ✅ Satisfying to finish
-One click marks a task done. It fades into a **Done** section, the progress bar moves, and anything can be undone.
-
-### 📝 Room for the details
-Each task has a "what needs to be done" field and optional notes. Click a task to open it; changes save by themselves.
-
-### 🎯 Know what you are on
-Drag tasks into the order you want, and press **Start** on the tasks you are working on right now, as many as you like. Each stays marked until you stop or finish it.
-
-</td>
-<td width="50%" valign="top">
-
-### 🗂 Several lists
-Work, home, a side project. Each list has its own counter and progress, double-click its name to rename it, or delete it with the button next to the name (it asks first, and can be undone).
-
-### 🌍 Write in any language
-The interface is English, but your text follows its own direction. Hebrew and Arabic align right and read right-to-left; mixed lines just work.
-
-### 🪶 Stays out of the way
-Closing the window tucks it into the tray, where it uses about 2 MB of memory and no CPU.
-
-### 📱 On your phone too
-Turn on **Phone** and type the address it shows into the phone's browser: your lists open over your home Wi-Fi, where you can add, edit, finish and reorder tasks. [How it works](#-use-it-from-your-phone).
-
-### 🤖 Readable by your AI agent
-A built-in [MCP server](#-connect-an-ai-agent) lets an AI assistant read your lists, see what you are working on, and add or update tasks for you.
-
-</td>
+<td width="50%" align="center"><img src="docs/desktop.png" alt="The main list: open tasks in your order, one marked as being worked on, finished ones below" width="100%"></td>
+<td width="50%" align="center"><img src="docs/task.png" alt="A task opened: name, what needs to be done, and notes" width="100%"></td>
+</tr>
+<tr>
+<td align="center"><b>Add, order, finish.</b><br>Hotkey, type, Enter. Done tasks sink to the bottom.</td>
+<td align="center"><b>Room for the details.</b><br>Click a task to open it. It saves by itself.</td>
 </tr>
 </table>
 
 <div align="center">
-<img src="docs/demo.gif" alt="A short tour: the list, typing a new task, selecting, opening a task, and the guide" width="400">
+<img src="docs/demo.gif" alt="A short tour: typing a new task, selecting, opening a task, and the guide" width="400">
 </div>
 
 <br>
 
-## ⌨️ Keyboard shortcuts
+## 🤖 Works with your AI agent
 
-| | |
-| --- | --- |
-| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Open MyTasks from anywhere (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> if another app already uses it) |
-| <kbd>Enter</kbd> | Next field, then add the task |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Select a task |
-| <kbd>Space</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Mark the selected task done |
-| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Open the selected task |
-| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Mark or unmark the selected task as being worked on |
-| <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> | Move the selected task up or down (or drag it with the mouse) |
-| <kbd>Delete</kbd> | Delete the selected task |
-| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
-| <kbd>Ctrl</kbd>+<kbd>N</kbd> | Jump to the new-task box |
-| <kbd>Esc</kbd> | Close what is open, then hide the window |
+<div align="center">
+<img src="docs/agent.png" alt="An illustration: you ask your AI agent to add a task and say what you are working on, and the task appears at the top of the list in MyTasks" width="100%">
+</div>
 
+MyTasks has a built-in [MCP](https://modelcontextprotocol.io) server, so any AI app that speaks MCP can read your lists and add, edit, finish and reorder tasks for you. Changes show up in the app within a second.
+
+<table>
+<tr>
+<td width="50%" align="center"><b>1. Right-click the tray icon.</b><br>Choose <b>Copy AI agent setup (MCP)</b>.</td>
+<td width="50%" align="center"><b>2. Paste it to your agent.</b><br>It holds the settings and a guide written for the agent.</td>
+</tr>
+</table>
+
+<details>
+<summary><b>Setup details, all 14 tools, one-list and read-only modes</b></summary>
 <br>
-
-## 🤖 Connect an AI agent
 
 MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
 
@@ -146,103 +98,76 @@ The agent gets these tools:
 - **Updates:** when `MyTasks.exe` is replaced by a newer build, open agent connections close by themselves within a few seconds, so no old build keeps running. Reconnect in your AI app to get the new one.
 - The server runs only while the AI app is using it, works on `tasks.json` on your PC, and opens no network connection.
 
-<br>
-
-## 📱 Use it from your phone
-
-MyTasks can serve your lists to a phone on the same Wi-Fi. Nothing goes through the internet and there is nothing to install on the phone.
-
-1. In MyTasks click **Phone** at the top (or right-click the tray icon and choose **Use from phone (home Wi-Fi)**), then **Turn on**.
-2. The first time, Windows asks you to approve letting phones on your home network reach MyTasks. Choose **Yes**.
-3. Type the address MyTasks shows (something like `192.168.1.20:8765`) into Safari or any other browser on the phone. There is no code or password.
-4. On an iPhone, **Share → Add to Home Screen** keeps it as an app icon.
-
-From the phone you can switch lists, add tasks, edit the name, details and notes, mark what you are working on, finish, reorder, move between lists and delete. Changes show up in the app on the PC within a second, and the other way round.
-
-Good to know:
-
-- It is off until you turn it on, and it works only while MyTasks is running on the PC.
-- Only devices on your home network are answered, and the Windows Firewall permission covers only MyTasks, that one port, and private networks. If Windows lists your network as Public, switch it to Private.
-- There is no password: anyone on your Wi-Fi who types the address can see and change your tasks. Use it on Wi-Fi you trust.
-- **Turn off** stops it; the Phone panel then offers to remove the Windows permission too.
-
-<br>
-
-## 📊 Performance
-
-MyTasks is drawn natively on the GPU. There is no browser engine inside it.
-
-| | MyTasks |
-| :-- | :-- |
-| 📦 Download | **6.9 MB**, one file |
-| ⏱ Window on screen | **~0.13 s** after launch |
-| 💤 Memory while in the tray | **~2 MB** |
-| 🖥 Memory with the window open | ~125 MB on the GPU, or **~28 MB** in low-memory mode |
-| 🔋 CPU while idle | **0%** |
-
-<sub>Measured on one Windows 11 desktop (Direct3D 12). Your numbers will vary with hardware and drivers.</sub>
-
-**Low-memory mode** (right-click the tray icon) draws on the CPU instead. It cuts memory with the window open to roughly a quarter, in exchange for less fluid scrolling on long lists.
-
-<br>
-
-## 🔒 Your data stays yours
-
-- Everything lives in one readable file: `%APPDATA%\MyTasks\tasks.json`
-- No account, no sync, no telemetry. The app never connects to the internet.
-- The only network feature is [phone access](#-use-it-from-your-phone), which is off until you turn it on and stays inside your home network.
-- A backup (`tasks.json.bak`) is refreshed every time the app starts.
-- Moving to a new PC is copying that one file.
-
-<br>
-
-## ❓ FAQ
-
-<details>
-<summary><b>How do I make it start with Windows?</b></summary>
-<br>
-Right-click the tray icon and tick <b>Start with Windows</b>. It is off by default, and ticking it is the only time the app touches the registry.
-</details>
-
-<details>
-<summary><b>I closed the window. Where did it go?</b></summary>
-<br>
-The ✕ button hides MyTasks in the tray, next to the clock, so the hotkey can bring it back instantly. To quit for real, right-click the tray icon and choose <b>Quit</b>.
-</details>
-
-<details>
-<summary><b>Can I use it from my phone?</b></summary>
-<br>
-Yes, on your home Wi-Fi. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. See <a href="#-use-it-from-your-phone">Use it from your phone</a>.
-</details>
-
-<details>
-<summary><b>The page will not load on my phone.</b></summary>
-<br>
-Check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not mobile data or a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes.
-</details>
-
-<details>
-<summary><b>How do I uninstall it?</b></summary>
-<br>
-Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. If you ever turned on phone access, first turn it off and click <b>Remove Windows permission</b> in the Phone panel. That is everything.
-</details>
-
-<details>
-<summary><b>Can I change the interface language?</b></summary>
-<br>
-The interface is English only. Your tasks, notes and list names can be in any language, including right-to-left ones.
-</details>
-
-<details>
-<summary><b>Does it run on macOS or Linux?</b></summary>
-<br>
-Not today. The tray, hotkey and startup integration are written for Windows.
 </details>
 
 <br>
 
-## 🛠️ Build from source
+## 📱 On your phone
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/phone-setup.png" alt="The Phone panel showing the address to type" width="100%"></td>
+<td width="50%" align="center"><img src="docs/phone.png" alt="The same list in a phone's browser" width="78%"></td>
+</tr>
+<tr>
+<td align="center"><b>1. Click Phone, then Turn on.</b><br>Say Yes when Windows asks, once.</td>
+<td align="center"><b>2. Type the address on your phone.</b><br>Same Wi-Fi, no code, nothing to install.</td>
+</tr>
+</table>
+
+Add, edit, finish, reorder and delete from the phone; the PC shows it within a second. It is off until you turn it on, never leaves your home network, and has no password, so use it on Wi-Fi you trust.
+
+<br>
+
+## 🚀 Download
+
+**[⬇ Download MyTasks.exe](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)** and run it. One file, no installer, Windows 10 and 11.
+
+| 📦 One file | ⏱ Opens in | 💤 In the tray | 🔋 Idle CPU | 🔒 Your data |
+| :-: | :-: | :-: | :-: | :-: |
+| **7 MB** | **~0.13 s** | **~2 MB** of memory | **0%** | one file on your PC, no account |
+
+> [!NOTE]
+> The exe is not code-signed yet, so SmartScreen may say *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Prefer not to trust a binary? [Build it yourself](#more) in one command.
+
+<br>
+
+## More
+
+<details>
+<summary><b>⌨️ Keyboard shortcuts</b></summary>
+<br>
+
+| | |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> | Open MyTasks from anywhere (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> if another app already uses it) |
+| <kbd>Enter</kbd> | Next field, then add the task |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Select a task |
+| <kbd>Space</kbd> or <kbd>Ctrl</kbd>+<kbd>D</kbd> | Mark the selected task done |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Open the selected task |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Mark or unmark the selected task as being worked on |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> | Move the selected task up or down (or drag it with the mouse) |
+| <kbd>Delete</kbd> | Delete the selected task |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
+| <kbd>Ctrl</kbd>+<kbd>N</kbd> | Jump to the new-task box |
+| <kbd>Esc</kbd> | Close what is open, then hide the window |
+
+</details>
+
+<details>
+<summary><b>🌍 Any language, several lists, low-memory mode</b></summary>
+<br>
+
+- Hebrew, Arabic and mixed lines align and read in their own direction.
+- Keep several lists, each with its own progress. Double-click a name to rename it.
+- Low-memory mode (right-click the tray icon) draws on the CPU: about 28 MB with the window open in place of about 125 MB on the GPU.
+- Everything lives in `%APPDATA%\MyTasks\tasks.json`, with a backup refreshed at every start. No sync, no telemetry.
+
+</details>
+
+<details>
+<summary><b>🛠️ Build from source</b></summary>
+<br>
 
 Requires [Rust](https://rustup.rs) (stable, MSVC toolchain) and the Visual Studio C++ Build Tools.
 
@@ -288,6 +213,54 @@ cargo test
 <summary><b>Cutting a release</b></summary>
 <br>
 Push a tag such as <code>v1.1.0</code>. The release workflow builds <code>MyTasks.exe</code> and publishes it on the Releases page.
+</details>
+
+</details>
+
+<br>
+
+## ❓ FAQ
+
+<details>
+<summary><b>How do I make it start with Windows?</b></summary>
+<br>
+Right-click the tray icon and tick <b>Start with Windows</b>. It is off by default, and ticking it is the only time the app touches the registry.
+</details>
+
+<details>
+<summary><b>I closed the window. Where did it go?</b></summary>
+<br>
+The ✕ button hides MyTasks in the tray, next to the clock, so the hotkey can bring it back instantly. To quit for real, right-click the tray icon and choose <b>Quit</b>.
+</details>
+
+<details>
+<summary><b>Can I use it from my phone?</b></summary>
+<br>
+Yes, on your home Wi-Fi. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. See <a href="#-on-your-phone">On your phone</a>.
+</details>
+
+<details>
+<summary><b>The page will not load on my phone.</b></summary>
+<br>
+Check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not mobile data or a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes.
+</details>
+
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+<br>
+Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. If you ever turned on phone access, first turn it off and click <b>Remove Windows permission</b> in the Phone panel. That is everything.
+</details>
+
+<details>
+<summary><b>Can I change the interface language?</b></summary>
+<br>
+The interface is English only. Your tasks, notes and list names can be in any language, including right-to-left ones.
+</details>
+
+<details>
+<summary><b>Does it run on macOS or Linux?</b></summary>
+<br>
+Not today. The tray, hotkey and startup integration are written for Windows.
 </details>
 
 <br>

@@ -445,6 +445,10 @@ mod tests {
     #[ignore]
     fn serve_invented_tasks() {
         let (_, dir) = shared("look");
+        // MYTASKS_LOOK_FILE: a tasks file to serve in place of the three built-in tasks.
+        if let Some(file) = std::env::var_os("MYTASKS_LOOK_FILE") {
+            std::fs::copy(file, dir.join("tasks.json")).unwrap();
+        }
         let phone = start(dir.clone()).unwrap();
         println!("LINK http://127.0.0.1:{}", phone.port);
         std::thread::sleep(Duration::from_secs(120));

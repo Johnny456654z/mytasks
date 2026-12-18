@@ -633,6 +633,8 @@ impl App {
                     }
                     if std::env::var_os("MYTASKS_PHONE").is_some() {
                         let _ = self.set_phone(true);
+                        // Pictures show the panel as it is once Windows has allowed phones.
+                        self.firewall = true;
                         self.phone_panel = true;
                         self.help = false;
                     }

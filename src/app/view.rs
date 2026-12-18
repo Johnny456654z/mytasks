@@ -567,6 +567,9 @@ impl App {
             }
             Some(phone) => {
                 let address = phone.url().trim_start_matches("http://").to_string();
+                // Pictures show an example address, not the one of the PC they were taken on.
+                #[cfg(feature = "devshot")]
+                let address = std::env::var("MYTASKS_PHONE_ADDR").unwrap_or(address);
                 content = content
                     .push(text("Type this address in your phone's browser").size(13.5))
                     .push(container(text(address).size(25).font(BOLD).color(CYAN)).width(Fill).padding([10, 0]).align_x(Horizontal::Center))
