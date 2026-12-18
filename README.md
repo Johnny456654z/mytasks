@@ -225,7 +225,7 @@ Check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi
 <details>
 <summary><b>How do I uninstall it?</b></summary>
 <br>
-Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. That is everything.
+Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. If you ever turned on phone access, first turn it off and click <b>Remove Windows permission</b> in the Phone panel. That is everything.
 </details>
 
 <details>
