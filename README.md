@@ -111,13 +111,24 @@ The agent gets these tools:
 </tr>
 <tr>
 <td align="center"><b>1. Click Phone, then Turn on.</b><br>Say Yes when Windows asks, once.</td>
-<td align="center"><b>2. Type the address on your phone.</b><br>Same Wi-Fi, no code, nothing to install.</td>
+<td align="center"><b>2. Type the address on your phone.</b><br>At home: no code, nothing to install.</td>
 </tr>
 </table>
 
 Add, edit, finish, reorder and delete from the phone; the PC shows it within a second. It is off until you turn it on, and at home there is no password, so use it on Wi-Fi you trust.
 
-**Away from home too, if you want it.** MyTasks listens on port **5989**. Leave your router alone and it stays inside your home. Forward port 5989 on the router to this PC and the same page opens from anywhere at your home's public address, where it asks for the code shown in the Phone panel. Ten wrong codes lock it for ten minutes, and **New code** locks out every device that has the old one. That outside connection is plain HTTP, not encrypted, so avoid it on public Wi-Fi.
+### 🌍 Away from home too
+
+MyTasks always listens on port **5989**. If your router does not forward that port, nothing outside your home can reach it. If you want it from anywhere:
+
+1. In your router, forward TCP port **5989** to this PC (the address the Phone panel shows, without the `:5989`).
+2. On the phone, open `http://` + your home's public address + `:5989`.
+3. Enter the code shown in the Phone panel. The phone remembers it.
+
+- At home you never need the code; away from home you always do.
+- Ten wrong codes lock outside access for ten minutes. **New code** locks out every device that has the old one.
+- The outside connection is plain HTTP, not encrypted, so avoid it on public Wi-Fi.
+- Most home connections change their public address now and then. If the page stops loading away from home, check the address first.
 
 <br>
 
@@ -192,7 +203,7 @@ cargo test
 | `src/app/platform.rs` | Tray icon, tray menu and global hotkey |
 | `src/store.rs` | Task model and atomic saving to `tasks.json` |
 | `src/mcp.rs` | The MCP server for AI agents (`MyTasks.exe --mcp`) |
-| `src/web.rs` | Phone access: the small web server for the home network |
+| `src/web.rs` | Phone access: the small web server on port 5989, open at home and behind a code from outside |
 | `src/web/index.html` | The page a phone sees |
 | `src/theme.rs` | Palette and widget styles |
 | `src/win.rs` | The few direct Windows calls: single instance, autostart, memory trim, the firewall permission for phone access |
@@ -238,13 +249,13 @@ The ✕ button hides MyTasks in the tray, next to the clock, so the hotkey can b
 <details>
 <summary><b>Can I use it from my phone?</b></summary>
 <br>
-Yes, on your home Wi-Fi. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. See <a href="#-on-your-phone">On your phone</a>.
+Yes. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. That works on your home Wi-Fi with no code; with port 5989 forwarded on your router it also works from anywhere, with a code. See <a href="#-on-your-phone">On your phone</a>.
 </details>
 
 <details>
 <summary><b>The page will not load on my phone.</b></summary>
 <br>
-At home, check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes. Away from home it only loads if your router forwards port 5989 to the PC.
+At home, check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes. Also make sure the address ends in <code>:5989</code> and starts with <code>http://</code>, not <code>https://</code>; an old bookmark or Home Screen icon from an earlier version points to a port that no longer answers. Away from home it only loads if your router forwards port 5989 to the PC and you use your home's current public address.
 </details>
 
 <details>
