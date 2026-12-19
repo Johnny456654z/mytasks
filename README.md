@@ -4,7 +4,7 @@
 
 # MyTasks
 
-### A to-do list for people who have tried every to-do app and kept the list anyway.
+### Your to-do list, one hotkey away.
 
 It lives in your tray, on your phone, and inside your AI agent.<br>
 It weighs 7 MB. That is smaller than most photos of to-do lists.
