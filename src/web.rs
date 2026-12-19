@@ -33,7 +33,8 @@ pub struct Phone {
 
 impl Phone {
     pub fn port(&self) -> u16 {
-        self.port
+        // A test copy listens elsewhere (see `listen_port`) but shows the real port in pictures.
+        if cfg!(feature = "devshot") { PORT } else { self.port }
     }
 
     /// The code asked of devices outside the home, as shown to the user.
@@ -60,6 +61,15 @@ impl Drop for Phone {
     }
 }
 
+/// Always `PORT` in the real app. Tests and test copies can name another port in
+/// `MYTASKS_TEST_PORT`, so they can run beside a MyTasks that is serving phones.
+fn listen_port() -> u16 {
+    if cfg!(any(test, feature = "devshot")) {
+        return std::env::var("MYTASKS_TEST_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    }
+    PORT
+}
+
 /// Starts the server for the tasks in `dir`.
 pub fn start(dir: PathBuf) -> Result<Phone, String> {
     let code = code(&dir, false);
@@ -71,7 +81,7 @@ pub fn start(dir: PathBuf) -> Result<Phone, String> {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(200));
             }
-            TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).ok()
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, listen_port())).ok()
         })
         .ok_or(format!("Port {PORT} is in use by another program, so phone access could not start."))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();

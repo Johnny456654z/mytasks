@@ -1,12 +1,13 @@
 <div align="center">
 
-<img src="docs/hero-phone.png" alt="MyTasks on the desktop, the Phone panel with its address and code, and the same list on a phone" width="100%">
+<img src="docs/hero-phone.png" alt="MyTasks on the desktop, the panel that connects an AI agent, and the same list on a phone" width="100%">
 
 # MyTasks
 
-### Your to-do list, one hotkey away.
+### A to-do list for people who have tried every to-do app and kept the list anyway.
 
-On your PC, in your AI agent, and on your phone.
+It lives in your tray, on your phone, and inside your AI agent.<br>
+It weighs 7 MB. That is smaller than most photos of to-do lists.
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-MyTasks.exe-7c5cff?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)
 
@@ -20,40 +21,54 @@ On your PC, in your AI agent, and on your phone.
 
 <br>
 
+## What it does, in one breath
+
+You press a hotkey, a small dark window appears, you type the thing you are avoiding, you press <kbd>Enter</kbd> twice, the window goes away. Later you click a circle and the thing is gone. That is the whole product. Everything below is decoration.
+
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/desktop.png" alt="The main list: open tasks in your order, one marked as being worked on, finished ones below" width="100%"></td>
+<td width="50%" align="center"><img src="docs/desktop.png" alt="The main list: five open tasks, one marked as being worked on, three finished ones below" width="100%"></td>
 <td width="50%" align="center"><img src="docs/task.png" alt="A task opened: name, what needs to be done, and notes" width="100%"></td>
 </tr>
 <tr>
-<td align="center"><b>Add, order, finish.</b><br>Hotkey, type, Enter. Done tasks sink to the bottom.</td>
-<td align="center"><b>Room for the details.</b><br>Click a task to open it. It saves by itself.</td>
+<td align="center"><b>The list.</b><br>Yours, in your order. Finished things sink to the bottom, where they can no longer hurt you.</td>
+<td align="center"><b>The details.</b><br>Click a task to open it. Write the excuse in Notes. It saves by itself.</td>
 </tr>
 </table>
 
 <div align="center">
 <img src="docs/demo.gif" alt="A short tour: typing a new task, selecting, opening a task, and the guide" width="400">
+<br>
+<sub>Moving pictures, for those who do not trust still ones.</sub>
 </div>
 
 <br>
 
-## 🤖 Works with your AI agent
+## 🤖 Your AI agent can nag you now
 
 <div align="center">
 <img src="docs/agent.png" alt="An illustration: you ask your AI agent to add a task and say what you are working on, and the task appears at the top of the list in MyTasks" width="100%">
+<br>
+<sub>An illustration. Your agent may be more polite. Or less.</sub>
 </div>
 
-MyTasks has a built-in [MCP](https://modelcontextprotocol.io) server, so any AI app that speaks MCP can read your lists and add, edit, finish and reorder tasks for you. Changes show up in the app within a second.
+<br>
+
+MyTasks has a built-in [MCP](https://modelcontextprotocol.io) server. In human words: any AI app that speaks MCP can read your lists and add, edit, finish and reorder tasks for you. You say "add milk", it adds milk, the app shows milk a second later. Nobody had to open a window.
 
 <table>
 <tr>
 <td width="50%" align="center"><img src="docs/agent-setup.png" alt="The Connect an AI agent panel: every list with a tick, a read-only switch, and Copy setup" width="100%"></td>
-<td width="50%" align="center" valign="middle"><b>1. Click AI agent.</b><br>At the top of the window, or in the tray menu.<br><br><b>2. Tick the lists the agent may see.</b><br>All of them, or only some. Read only, if you like.<br><br><b>3. Copy setup, and paste it to your agent.</b><br>It holds the settings and a guide written for the agent.</td>
+<td width="50%" align="center" valign="middle"><b>1. Click AI agent.</b><br>Top of the window, or the tray menu.<br><br><b>2. Tick the lists it may see.</b><br>All of them, or only the ones you are not ashamed of.<br><br><b>3. Copy setup. Paste it to your agent.</b><br>It carries the settings and a guide written for the agent, so you do not have to explain anything to a robot.</td>
 </tr>
 </table>
 
+- **Trust issues?** Pick **Read only**. The agent may look, and that is all.
+- **Secret list?** Leave it unticked. For that agent, it does not exist.
+- **Agent went rogue?** Before its first change in a session, your tasks are copied to `tasks.json.before-agent.bak`.
+
 <details>
-<summary><b>Setup details, all 14 tools, one-list and read-only modes</b></summary>
+<summary><b>The fine print: settings, all 14 tools, list limits, read-only mode</b></summary>
 <br>
 
 MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
@@ -102,53 +117,68 @@ The agent gets these tools:
 
 <br>
 
-## 📱 On your phone
+## 📱 Your phone gets it too
+
+No app store. No account. No "sign in to continue". Your PC simply serves the list to your phone, like a very small, very loyal waiter.
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="docs/phone-setup.png" alt="The Phone panel showing the address to type and the code for use away from home" width="100%"></td>
-<td width="50%" align="center"><img src="docs/phone.png" alt="The same list in a phone's browser" width="78%"></td>
+<td width="34%" align="center"><img src="docs/phone-setup.png" alt="The Phone panel showing the address to type and the code for use away from home" width="100%"></td>
+<td width="33%" align="center"><img src="docs/phone.png" alt="The same list in a phone's browser" width="92%"></td>
+<td width="33%" align="center"><img src="docs/phone-code.png" alt="The phone page asking for the code when opened away from home" width="92%"></td>
 </tr>
 <tr>
-<td align="center"><b>1. Click Phone, then Turn on.</b><br>Say Yes when Windows asks, once.</td>
-<td align="center"><b>2. Type the address on your phone.</b><br>At home: no code, nothing to install.</td>
+<td align="center"><b>1. Click Phone, then Turn on.</b><br>Windows asks if you are sure. You are. Once.</td>
+<td align="center"><b>2. Type the address on your phone.</b><br>At home that is it. No code, nothing to install.</td>
+<td align="center"><b>3. Away from home?</b><br>It asks for the code from the Phone panel.</td>
 </tr>
 </table>
 
-Add, edit, finish, reorder and delete from the phone; the PC shows it within a second. It is off until you turn it on, and at home there is no password, so use it on Wi-Fi you trust.
+From the phone you can add, edit, finish, reorder and delete. The PC shows it within a second. On an iPhone, **Share → Add to Home Screen** and it sits there with an icon, pretending to be a real app.
 
-### 🌍 Away from home too
+### 🌍 The "away from home" part, honestly
 
-MyTasks always listens on port **5989**. If your router does not forward that port, nothing outside your home can reach it. If you want it from anywhere:
+MyTasks always listens on port **5989**. Whether the outside world can reach it is up to your router, not us.
 
-1. In your router, forward TCP port **5989** to this PC (the address the Phone panel shows, without the `:5989`).
-2. On the phone, open `http://` + your home's public address + `:5989`.
-3. Enter the code shown in the Phone panel. The phone remembers it.
+| You... | Then... |
+| :-- | :-- |
+| leave the router alone | it works at home only. The internet never hears about your tasks. |
+| forward TCP port **5989** to your PC | it works from anywhere: open `http://` + your home's public address + `:5989`, enter the code. |
 
-- At home you never need the code; away from home you always do.
-- Ten wrong codes lock outside access for ten minutes. **New code** locks out every device that has the old one.
-- The outside connection is plain HTTP, not encrypted, so avoid it on public Wi-Fi.
-- Most home connections change their public address now and then. If the page stops loading away from home, check the address first.
+- At home: no code, ever. Away: code, always.
+- Ten wrong codes and it sulks for ten minutes. **New code** kicks out every device that knew the old one.
+- The outside connection is plain HTTP, not encrypted. Fine on mobile data, a bad idea on airport Wi-Fi.
+- Home internet addresses change now and then. If it stops loading away from home, that is the first suspect.
+- At home there is no password at all, so anyone on your Wi-Fi who types the address can read your list and judge you.
 
 <br>
 
-## 🚀 Download
+## 🚀 Get it
 
-**[⬇ Download MyTasks.exe](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)** and run it. One file, no installer, Windows 10 and 11.
+**[⬇ Download MyTasks.exe](https://github.com/Johnny456654z/mytasks/releases/latest/download/MyTasks.exe)** and double-click it. That was the installation. You may sit back down.
 
-| 📦 One file | ⏱ Opens in | 💤 In the tray | 🔋 Idle CPU | 🔒 Your data |
+| 📦 Size | ⏱ Opens in | 💤 In the tray | 🔋 Idle CPU | 🔒 Your data |
 | :-: | :-: | :-: | :-: | :-: |
-| **7 MB** | **~0.13 s** | **~2 MB** of memory | **0%** | one file on your PC, no account |
+| **7 MB**, one file | **~0.13 s** | **~2 MB** of memory | **0%** | one file on your PC |
+
+<sub>Measured on one Windows 11 desktop. Your computer may be faster, slower, or a laptop.</sub>
 
 > [!NOTE]
-> The exe is not code-signed yet, so SmartScreen may say *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Prefer not to trust a binary? [Build it yourself](#more) in one command.
+> The exe is not code-signed yet, so SmartScreen may say *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Prefer not to trust a binary? [Build it yourself](#smaller-things-that-are-still-nice) in one command.
 
 <br>
 
-## More
+## Smaller things that are still nice
+
+- **Any language, any direction.** Hebrew and Arabic align right and read right-to-left; mixed lines sort themselves out. The buttons stay in English, they are shy.
+- **Several lists.** Work, home, the side project that will definitely ship. Double-click a name to rename it.
+- **"Working on it".** Press **Start** on the tasks you are actually doing. As many as you dare.
+- **Undo.** <kbd>Ctrl</kbd>+<kbd>Z</kbd>, including for the list you just deleted in a moment of clarity.
+- **Low-memory mode.** Right-click the tray icon. About 28 MB with the window open, in place of about 125 MB on the GPU.
+- **No cloud.** Everything is in `%APPDATA%\MyTasks\tasks.json`, with a backup refreshed at every start. No account, no sync, no telemetry. The app never contacts the internet on its own.
 
 <details>
-<summary><b>⌨️ Keyboard shortcuts</b></summary>
+<summary><b>⌨️ Keyboard shortcuts, for people who think the mouse is a detour</b></summary>
 <br>
 
 | | |
@@ -168,18 +198,7 @@ MyTasks always listens on port **5989**. If your router does not forward that po
 </details>
 
 <details>
-<summary><b>🌍 Any language, several lists, low-memory mode</b></summary>
-<br>
-
-- Hebrew, Arabic and mixed lines align and read in their own direction.
-- Keep several lists, each with its own progress. Double-click a name to rename it.
-- Low-memory mode (right-click the tray icon) draws on the CPU: about 28 MB with the window open in place of about 125 MB on the GPU.
-- Everything lives in `%APPDATA%\MyTasks\tasks.json`, with a backup refreshed at every start. No sync, no telemetry.
-
-</details>
-
-<details>
-<summary><b>🛠️ Build from source</b></summary>
+<summary><b>🛠️ Build it yourself, because you read the word "exe" and flinched</b></summary>
 <br>
 
 Requires [Rust](https://rustup.rs) (stable, MSVC toolchain) and the Visual Studio C++ Build Tools.
@@ -232,7 +251,13 @@ Push a tag such as <code>v1.1.0</code>. The release workflow builds <code>MyTask
 
 <br>
 
-## ❓ FAQ
+## ❓ Questions people ask, and one nobody asked
+
+<details>
+<summary><b>I closed the window. Where did it go?</b></summary>
+<br>
+Nowhere. The ✕ button tucks MyTasks into the tray, next to the clock, so the hotkey can bring it back instantly. To really quit, right-click the tray icon and choose <b>Quit</b>. It will not take it personally.
+</details>
 
 <details>
 <summary><b>How do I make it start with Windows?</b></summary>
@@ -241,27 +266,35 @@ Right-click the tray icon and tick <b>Start with Windows</b>. It is off by defau
 </details>
 
 <details>
-<summary><b>I closed the window. Where did it go?</b></summary>
-<br>
-The ✕ button hides MyTasks in the tray, next to the clock, so the hotkey can bring it back instantly. To quit for real, right-click the tray icon and choose <b>Quit</b>.
-</details>
-
-<details>
 <summary><b>Can I use it from my phone?</b></summary>
 <br>
-Yes. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. That works on your home Wi-Fi with no code; with port 5989 forwarded on your router it also works from anywhere, with a code. See <a href="#-on-your-phone">On your phone</a>.
+Yes. Click <b>Phone</b>, turn it on, and type the address it shows into the phone's browser. At home there is no code; with port 5989 forwarded on your router it also works from anywhere, with a code. See <a href="#-your-phone-gets-it-too">Your phone gets it too</a>.
 </details>
 
 <details>
 <summary><b>The page will not load on my phone.</b></summary>
 <br>
-At home, check three things: MyTasks is running on the PC, the phone is on the same Wi-Fi (not a guest network), and the Phone panel does not say Windows is blocking phones. If it does, click <b>Allow in Windows</b> and choose Yes. Also make sure the address ends in <code>:5989</code> and starts with <code>http://</code>, not <code>https://</code>; an old bookmark or Home Screen icon from an earlier version points to a port that no longer answers. Away from home it only loads if your router forwards port 5989 to the PC and you use your home's current public address.
+The usual suspects, in order of how often they did it:
+<ul>
+<li>The address is old. It must end in <code>:5989</code>. Bookmarks and Home Screen icons from earlier versions point at ports that no longer answer.</li>
+<li>The browser added an <code>s</code>. It must start with <code>http://</code>, not <code>https://</code>.</li>
+<li>The phone is not on your home Wi-Fi (mobile data and guest networks do not count as home).</li>
+<li>MyTasks is not running on the PC.</li>
+<li>The Phone panel says Windows is blocking phones. Click <b>Allow in Windows</b>, then Yes.</li>
+<li>You are away from home and the router does not forward port 5989, or your home's public address changed.</li>
+</ul>
 </details>
 
 <details>
-<summary><b>How do I uninstall it?</b></summary>
+<summary><b>How do I connect my AI agent?</b></summary>
 <br>
-Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. If you ever turned on phone access, first turn it off and click <b>Remove Windows permission</b> in the Phone panel. That is everything.
+Click <b>AI agent</b>, tick the lists, click <b>Copy setup</b>, paste it to the agent. See <a href="#-your-ai-agent-can-nag-you-now">Your AI agent can nag you now</a>.
+</details>
+
+<details>
+<summary><b>Windows says it protected my PC. From a to-do list?</b></summary>
+<br>
+The exe is not code-signed yet, so SmartScreen gets nervous on first launch. Click <b>More info → Run anyway</b>, or build it from source and trust nobody.
 </details>
 
 <details>
@@ -276,6 +309,18 @@ The interface is English only. Your tasks, notes and list names can be in any la
 Not today. The tray, hotkey and startup integration are written for Windows.
 </details>
 
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+<br>
+Quit from the tray, delete <code>MyTasks.exe</code>, and delete the <code>%APPDATA%\MyTasks</code> folder if you no longer want your tasks. If you ever turned on phone access, first turn it off and click <b>Remove Windows permission</b> in the Phone panel. That is everything. No leftovers, no hard feelings.
+</details>
+
+<details>
+<summary><b>Will this app make me productive?</b></summary>
+<br>
+No. It will make your list fast, pretty and available everywhere. The doing is still on you. Sorry.
+</details>
+
 <br>
 
 ## 🤝 Contributing
@@ -288,5 +333,5 @@ Bug reports and ideas are welcome in [Issues](https://github.com/Johnny456654z/m
 
 <div align="center">
 <br>
-<sub>Built with Rust 🦀</sub>
+<sub>Built with Rust 🦀 and a suspicious number of unfinished tasks.</sub>
 </div>
