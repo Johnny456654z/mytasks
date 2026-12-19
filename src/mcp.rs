@@ -146,21 +146,35 @@ impl Server {
     }
 }
 
-/// The settings block an AI app needs to start this connection: for every list, or for one.
-pub fn setup_snippet(only_list: Option<&str>) -> String {
+/// The settings block an AI app needs to start this connection: for the named lists, or for
+/// every list when none is named.
+pub fn setup_snippet(lists: &[String], read_only: bool) -> String {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "MyTasks.exe".into());
     let mut args = vec!["--mcp"];
-    args.extend(only_list.into_iter().flat_map(|name| ["--list", name]));
+    if read_only {
+        args.push("--read-only");
+    }
+    args.extend(lists.iter().flat_map(|name| ["--list", name.as_str()]));
     let config = json!({ "mcpServers": { "mytasks": { "command": exe, "args": args } } });
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
-/// What the tray menu copies: the settings block together with a guide written for the AI
+/// What the app copies for an AI agent: the settings block together with a guide written for the AI
 /// agent, so the user can paste the whole thing to the agent and it knows what to do.
-pub fn setup_guide(only_list: Option<&str>) -> String {
-    let scope = match only_list {
-        Some(name) => format!("This connection gives you one list only: \"{name}\". My other lists are not available through it, so do not look for them."),
-        None => "This connection gives you all my lists.".to_string(),
+pub fn setup_guide(lists: &[String], read_only: bool) -> String {
+    let mut scope = match lists {
+        [] => "This connection gives you all my lists.".to_string(),
+        [name] => format!("This connection gives you one list only: \"{name}\". My other lists are not available through it, so do not look for them."),
+        names => format!(
+            "This connection gives you these lists only: {}. My other lists are not available through it, so do not look for them.",
+            names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+        ),
+    };
+    let access = if read_only {
+        scope += " It is read-only: you can read my tasks but not change them, so the changing tools below are not offered.";
+        "This connection is read-only because \"--read-only\" is in \"args\"."
+    } else {
+        "To be able to read but never change anything, add \"--read-only\" to \"args\"."
     };
     format!(
         "# MyTasks: my to-do list
@@ -175,7 +189,7 @@ Add this local (stdio) MCP server to your MCP settings, then reload your MCP ser
 {config}
 ```
 
-To be able to read but never change anything, add \"--read-only\" to \"args\".
+{access}
 
 ## How task numbers work
 
@@ -202,7 +216,7 @@ Changing tasks:
 - move_task: reorder a task inside its list, with \"to_number\" or \"position\" top or bottom.
 - delete_task: delete for good. Takes \"number\" or several \"numbers\".
 
-Changing lists (not available when the connection is limited to one list):
+Changing lists (not available when the connection is limited to chosen lists):
 - create_list, rename_list, delete_list.
 
 ## How to work with it
@@ -223,7 +237,7 @@ Changing lists (not available when the connection is limited to one list):
 - If a tool rejects a field its own description asked for, your copy of the tool descriptions is outdated (MyTasks was updated). Reload your MCP servers, then call get_tasks.
 - If the connection closed, MyTasks was updated: reload your MCP servers.
 ",
-        config = setup_snippet(only_list)
+        config = setup_snippet(lists, read_only)
     )
 }
 
@@ -1163,13 +1177,18 @@ mod tests {
 
     #[test]
     fn the_copied_guide_carries_working_settings() {
-        let guide = setup_guide(Some("עבודה"));
+        let guide = setup_guide(&["עבודה".to_string()], false);
         let block = guide.split("```json\n").nth(1).unwrap().split("\n```").next().unwrap();
         let config: Value = serde_json::from_str(block).unwrap();
         assert_eq!(config["mcpServers"]["mytasks"]["args"], json!(["--mcp", "--list", "עבודה"]));
         assert!(guide.contains("one list only: \"עבודה\""));
-        let all = setup_guide(None);
+        let all = setup_guide(&[], false);
         assert!(all.contains("all my lists"));
+        let two = setup_guide(&["Work".to_string(), "Home".to_string()], true);
+        let block = two.split("```json\n").nth(1).unwrap().split("\n```").next().unwrap();
+        let config: Value = serde_json::from_str(block).unwrap();
+        assert_eq!(config["mcpServers"]["mytasks"]["args"], json!(["--mcp", "--read-only", "--list", "Work", "--list", "Home"]));
+        assert!(two.contains("these lists only: \"Work\", \"Home\"") && two.contains("It is read-only"));
         // The guide names only tools that exist.
         let names: Vec<String> = tools(false, false).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names.len(), 14);

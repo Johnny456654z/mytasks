@@ -354,6 +354,19 @@ pub fn toast_button(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// A row that can be picked in a panel (a list to give to the AI agent).
+pub fn pick(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if active { alpha(VIOLET, if hot { 0.34 } else { 0.26 }) } else { white(if hot { 0.10 } else { 0.05 }) })),
+            text_color: PAPER,
+            border: Border { color: if active { alpha(VIOLET, 0.95) } else { white(0.12) }, width: 1.0, radius: 10.0.into() },
+            ..button::Style::default()
+        }
+    }
+}
+
 /// Dimmed backdrop behind the help panel.
 pub fn scrim(_: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(Color::from_rgba(0.02, 0.02, 0.08, 0.72))), ..container::Style::default() }

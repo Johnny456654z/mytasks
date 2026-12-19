@@ -10,7 +10,7 @@ use global_hotkey::GlobalHotKeyManager;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Id, operation, scrollable, text_editor};
 use iced::{Subscription, Task as Cmd, event, window};
-use platform::{MENU_AGENT, MENU_AGENT_LIST, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_PHONE, MENU_QUIT, Tray};
+use platform::{MENU_AGENT, MENU_AUTOSTART, MENU_LITE, MENU_OPEN, MENU_PHONE, MENU_QUIT, Tray};
 use std::time::{Duration, Instant};
 
 pub const TITLE: &str = "MyTasks";
@@ -116,6 +116,12 @@ pub struct App {
     save_gen: u64,
     undo: Option<Undo>,
     help: bool,
+    /// Whether the "connect an AI agent" panel is open.
+    agent_panel: bool,
+    /// The lists (by id) chosen for the agent there; none chosen means all of them.
+    agent_lists: Vec<String>,
+    /// The agent may only read.
+    agent_read_only: bool,
     /// The running phone server, while phone access is on.
     phone: Option<crate::web::Phone>,
     /// Whether the "use from your phone" panel is open.
@@ -187,6 +193,15 @@ pub enum Message {
     ResizeDir(window::Direction),
     Maximize,
     ToggleHelp,
+    /// Opens or closes the "connect an AI agent" panel.
+    AgentPanel,
+    /// The agent gets every list.
+    AgentAll,
+    /// Adds a list (by id) to the agent's lists, or takes it out.
+    AgentList(String),
+    AgentReadOnly(bool),
+    /// Copies the setup for the chosen lists.
+    AgentCopy,
     /// Opens or closes the "use from your phone" panel.
     PhonePanel,
     /// Turns phone access on or off.
@@ -278,6 +293,9 @@ impl App {
             save_gen: 0,
             undo: None,
             help: false,
+            agent_panel: false,
+            agent_lists: Vec::new(),
+            agent_read_only: false,
             phone: None,
             phone_panel: false,
             firewall: false,
@@ -405,6 +423,14 @@ impl App {
             Some(phone) if !self.firewall => ask_firewall(Some(phone.port())),
             _ => Cmd::none(),
         }
+    }
+
+    fn open_agent_panel(&mut self) {
+        // Lists deleted since the last time are no longer a choice.
+        self.agent_lists.retain(|id| self.doc.lists.iter().any(|l| l.id == *id));
+        self.agent_panel = true;
+        self.phone_panel = false;
+        self.help = false;
     }
 
     fn check_firewall(&mut self) {
@@ -632,6 +658,10 @@ impl App {
                     }
                     if let Ok(typed) = std::env::var("MYTASKS_ADD") {
                         self.add_text = typed;
+                    }
+                    if let Ok(picked) = std::env::var("MYTASKS_AGENT") {
+                        self.open_agent_panel();
+                        self.agent_lists = picked.split(',').filter(|id| !id.is_empty()).map(str::to_string).collect();
                     }
                     if std::env::var_os("MYTASKS_PHONE").is_some() {
                         let _ = self.set_phone(true);
@@ -992,22 +1022,8 @@ impl App {
                     return Cmd::batch([done, self.show()]);
                 }
                 MENU_AGENT => {
-                    let text = crate::mcp::setup_guide(None);
-                    return Cmd::batch([
-                        iced::clipboard::write(text),
-                        self.show(),
-                        self.show_toast("Copied the setup and a guide. Paste it to your AI agent", false),
-                    ]);
-                }
-                MENU_AGENT_LIST => {
-                    // The agent gets the list that is open right now, and nothing else.
-                    let name = self.doc.lists.iter().find(|l| l.id == self.doc.ui.current).map(|l| l.name.clone()).unwrap_or_default();
-                    let text = crate::mcp::setup_guide(Some(&name));
-                    return Cmd::batch([
-                        iced::clipboard::write(text),
-                        self.show(),
-                        self.show_toast(format!("Copied the setup and a guide for \"{name}\" only. Paste it to your AI agent"), false),
-                    ]);
+                    self.open_agent_panel();
+                    return self.show();
                 }
                 MENU_QUIT => {
                     self.finish_completing();
@@ -1031,6 +1047,33 @@ impl App {
                 if !self.help {
                     return operation::focus(Id::new(ADD_INPUT));
                 }
+            }
+            Message::AgentPanel => {
+                if self.agent_panel {
+                    self.agent_panel = false;
+                    return operation::focus(Id::new(ADD_INPUT));
+                }
+                self.open_agent_panel();
+            }
+            Message::AgentAll => self.agent_lists.clear(),
+            Message::AgentList(id) => match self.agent_lists.iter().position(|l| *l == id) {
+                Some(at) => {
+                    self.agent_lists.remove(at);
+                }
+                None => self.agent_lists.push(id),
+            },
+            Message::AgentReadOnly(on) => self.agent_read_only = on,
+            Message::AgentCopy => {
+                // In the order the lists have in the app, whatever order they were ticked in.
+                let names: Vec<String> = self.doc.lists.iter().filter(|l| self.agent_lists.contains(&l.id)).map(|l| l.name.clone()).collect();
+                let text = crate::mcp::setup_guide(&names, self.agent_read_only);
+                self.agent_panel = false;
+                let what = match names.as_slice() {
+                    [] => "all lists".to_string(),
+                    [name] => format!("\"{name}\" only"),
+                    names => format!("{} lists", names.len()),
+                };
+                return Cmd::batch([iced::clipboard::write(text), self.show_toast(format!("Copied the setup for {what}. Paste it to your AI agent"), false)]);
             }
             Message::PhoneAllow => {
                 if let Some(phone) = &self.phone {
@@ -1098,6 +1141,9 @@ impl App {
                 }
                 if self.phone_panel {
                     return self.update(Message::PhonePanel);
+                }
+                if self.agent_panel {
+                    return self.update(Message::AgentPanel);
                 }
                 if self.list_edit.take().is_some() {
                     return operation::focus(Id::new(ADD_INPUT));

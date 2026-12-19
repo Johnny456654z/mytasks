@@ -47,8 +47,8 @@ MyTasks has a built-in [MCP](https://modelcontextprotocol.io) server, so any AI 
 
 <table>
 <tr>
-<td width="50%" align="center"><b>1. Right-click the tray icon.</b><br>Choose <b>Copy AI agent setup (MCP)</b>.</td>
-<td width="50%" align="center"><b>2. Paste it to your agent.</b><br>It holds the settings and a guide written for the agent.</td>
+<td width="50%" align="center"><img src="docs/agent-setup.png" alt="The Connect an AI agent panel: every list with a tick, a read-only switch, and Copy setup" width="100%"></td>
+<td width="50%" align="center" valign="middle"><b>1. Click AI agent.</b><br>At the top of the window, or in the tray menu.<br><br><b>2. Tick the lists the agent may see.</b><br>All of them, or only some. Read only, if you like.<br><br><b>3. Copy setup, and paste it to your agent.</b><br>It holds the settings and a guide written for the agent.</td>
 </tr>
 </table>
 
@@ -58,7 +58,7 @@ MyTasks has a built-in [MCP](https://modelcontextprotocol.io) server, so any AI 
 
 MyTasks includes a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable AI app can read your tasks and manage them for you. Changes an agent makes appear in the open app within a second.
 
-1. Right-click the tray icon and choose **Copy AI agent setup (MCP), all lists**.
+1. Click **AI agent** at the top of the window (or right-click the tray icon and choose **Connect an AI agent (MCP)...**), tick the lists the agent may see, and click **Copy setup**.
 2. Paste it to your AI agent. What you copied holds the settings and a short guide written for the agent: how to connect, how your tasks are numbered, and how to behave (finish instead of delete, change only what you asked for). To set it up by hand instead, put the settings block into your AI app's MCP settings. It looks like this, with the path to your copy of the exe:
 
 ```json
@@ -92,8 +92,8 @@ The agent gets these tools:
 | `delete_list` | Deletes a list. One that still has tasks is only deleted when the agent says so explicitly. |
 
 - **Numbers follow your order:** the agent sees your tasks as #1, #2, #3… from the top of the list, and the numbers shift when the order changes. A task's id is that same number; there are no other ids. A number it uses always means the task it last saw under it, even if you reordered in the meantime.
-- **One list only:** in the tray menu choose **Copy AI agent setup (MCP), open list only**, or add `"--list", "List name"` to `args` yourself. That agent then sees and changes only that list; your other lists do not exist for it. Repeat `--list` for more than one.
-- **Read-only mode:** add `"--read-only"` to `args` and the agent can look but not change anything.
+- **Only some lists:** tick them in the **AI agent** panel, or add `"--list", "List name"` to `args` yourself. That agent then sees and changes only those lists; your other lists do not exist for it. Repeat `--list` for more than one.
+- **Read-only mode:** choose **Read only** in the panel, or add `"--read-only"` to `args`, and the agent can look but not change anything.
 - **Safety net:** before an agent's first change in a session, the file is copied to `tasks.json.before-agent.bak` next to it.
 - **Updates:** when `MyTasks.exe` is replaced by a newer build, open agent connections close by themselves within a few seconds, so no old build keeps running. Reconnect in your AI app to get the new one.
 - The server runs only while the AI app is using it, works on `tasks.json` on your PC, and opens no network connection.

@@ -17,7 +17,6 @@ pub(super) const MENU_LITE: &str = "lite";
 pub(super) const MENU_QUIT: &str = "quit";
 pub(super) const MENU_PHONE: &str = "phone";
 pub(super) const MENU_AGENT: &str = "agent";
-pub(super) const MENU_AGENT_LIST: &str = "agent-list";
 
 /// The tray icon and the menu items whose check marks the app reads.
 /// Dropping it removes the icon.
@@ -45,11 +44,10 @@ pub(super) fn build_tray(hotkey: &str, lite: bool, phone: bool) -> Tray {
     let autostart = CheckMenuItem::with_id(MENU_AUTOSTART, "Start with Windows", true, win::autostart_enabled(), None);
     let lite = CheckMenuItem::with_id(MENU_LITE, "Low-memory mode", true, lite, None);
     let phone = CheckMenuItem::with_id(MENU_PHONE, "Use from phone (home Wi-Fi)", true, phone, None);
-    let agent = MenuItem::with_id(MENU_AGENT, "Copy AI agent setup (MCP), all lists", true, None);
-    let agent_list = MenuItem::with_id(MENU_AGENT_LIST, "Copy AI agent setup (MCP), open list only", true, None);
+    let agent = MenuItem::with_id(MENU_AGENT, "Connect an AI agent (MCP)...", true, None);
     let quit = MenuItem::with_id(MENU_QUIT, "Quit", true, None);
     let menu = Menu::new();
-    let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &autostart, &lite, &PredefinedMenuItem::separator(), &phone, &PredefinedMenuItem::separator(), &agent, &agent_list, &PredefinedMenuItem::separator(), &quit]);
+    let _ = menu.append_items(&[&open, &PredefinedMenuItem::separator(), &autostart, &lite, &PredefinedMenuItem::separator(), &phone, &PredefinedMenuItem::separator(), &agent, &PredefinedMenuItem::separator(), &quit]);
     let icon = tray_icon::Icon::from_rgba(crate::icon::rgba(32), 32, 32).ok().and_then(|icon| {
         TrayIconBuilder::new()
             .with_tooltip(TITLE)

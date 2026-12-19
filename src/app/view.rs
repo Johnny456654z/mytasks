@@ -33,6 +33,9 @@ impl App {
         if self.phone_panel {
             layers.push(self.phone_layer());
         }
+        if self.agent_panel {
+            layers.push(self.agent_layer());
+        }
         if self.confirm_delete {
             layers.push(self.confirm_delete_layer());
         }
@@ -57,6 +60,7 @@ impl App {
             space().width(10),
             help,
             button(text(if self.phone.is_some() { "Phone: on" } else { "Phone" }).size(11.5)).padding([5, 14]).on_press(Message::PhonePanel).style(theme::chip(self.phone.is_some())),
+            button(text("AI agent").size(11.5)).padding([5, 14]).on_press(Message::AgentPanel).style(theme::chip(false)),
             space().width(Fill),
             win_button("—", Message::Minimize, false),
             win_button("▢", Message::Maximize, false),
@@ -539,6 +543,46 @@ impl App {
         )
         .on_press(Message::ToggleHelp)
         .into()
+    }
+
+    /// Choosing which lists an AI agent gets, and copying its setup.
+    fn agent_layer(&self) -> Element<'_, Message> {
+        let pick = |on: bool, name: String, count: String, msg: Message| {
+            let mark = text(if on { "✓" } else { "" }).size(13).color(CYAN).width(16);
+            let label = text(name).size(14).font(if on { SEMIBOLD } else { FONT }).width(Fill);
+            button(row![mark, label, text(count).size(12).color(MUTED)].spacing(8).align_y(Vertical::Center)).width(Fill).padding([9, 12]).on_press(msg).style(theme::pick(on))
+        };
+        let all = self.agent_lists.is_empty();
+        let mut lists = column![pick(all, "All lists".into(), format!("{} lists", self.doc.lists.len()), Message::AgentAll)].spacing(6);
+        for list in &self.doc.lists {
+            let open = self.doc.tasks.iter().filter(|t| t.list == list.id && !t.done).count();
+            let count = if open == 1 { "1 open task".to_string() } else { format!("{open} open tasks") };
+            lists = lists.push(pick(self.agent_lists.contains(&list.id), list.name.clone(), count, Message::AgentList(list.id.clone())));
+        }
+        let read_only = self.agent_read_only;
+        let content = column![
+            row![text("✦").size(19.5).color(CYAN), text("Connect an AI agent").size(21.5).font(BOLD)].spacing(10).align_y(Vertical::Center),
+            text("Choose which lists the agent may see, then copy the setup and paste it to your AI agent.").size(13.5),
+            lists,
+            row![
+                button(text("Read and change").size(12.5)).padding([6, 12]).on_press(Message::AgentReadOnly(false)).style(theme::chip(!read_only)),
+                button(text("Read only").size(12.5)).padding([6, 12]).on_press(Message::AgentReadOnly(true)).style(theme::chip(read_only)),
+            ]
+            .spacing(8),
+            text(if all { "The agent will see every list, including ones you add later." } else { "The agent will see only the ticked lists, and cannot add, rename or delete lists." }).size(12.5).color(MUTED),
+            row![
+                space().width(Fill),
+                button(text("Close").size(13)).padding([7, 16]).on_press(Message::AgentPanel).style(theme::ghost(MUTED)),
+                button(text("Copy setup").size(13).font(SEMIBOLD)).padding([7, 18]).on_press(Message::AgentCopy).style(theme::primary),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12);
+        let card = container(scrollable(container(content).padding([20, 22])).height(iced::Length::Shrink)).max_width(430).style(theme::help_card);
+        let card = mouse_area(card).on_press(Message::Noop);
+        mouse_area(container(card).width(Fill).height(Fill).padding([40, 24]).align_x(Horizontal::Center).align_y(Vertical::Center).style(theme::scrim))
+            .on_press(Message::AgentPanel)
+            .into()
     }
 
     /// Turning phone access on and off, with the code a phone scans to open the lists.
